@@ -1,0 +1,70 @@
+{
+	"name": "@numoteq/emdash-kit",
+	"version": "0.1.0",
+	"description": "Server pieces for EmDash sites on Cloudflare Workers: signed social images drawn by Takumi with the site's own stylesheet and fonts, and favicons derived from the admin's favicon",
+	"keywords": [
+		"astro",
+		"cloudflare-workers",
+		"emdash",
+		"favicon",
+		"og-image",
+		"social-image",
+		"takumi"
+	],
+	"homepage": "https://github.com/numoteq/js-packages/tree/main/packages/emdash-kit#readme",
+	"bugs": {
+		"url": "https://github.com/numoteq/js-packages/issues"
+	},
+	"license": "MIT",
+	"author": {
+		"name": "NUMOTEQ s.r.o.",
+		"email": "info@numoteq.com",
+		"url": "https://www.numoteq.com"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/numoteq/js-packages.git",
+		"directory": "packages/emdash-kit"
+	},
+	"files": [
+		"dist",
+		"README.md",
+		"LICENSE"
+	],
+	"type": "module",
+	"sideEffects": false,
+	"exports": {
+		"./social-image": {
+			"types": "./dist/social-image.d.mts",
+			"import": "./dist/social-image.mjs"
+		},
+		"./favicon": {
+			"types": "./dist/favicon.d.mts",
+			"import": "./dist/favicon.mjs"
+		}
+	},
+	"publishConfig": {
+		"access": "public"
+	},
+	"scripts": {
+		"build": "tsdown",
+		"typecheck": "tsc --noEmit"
+	},
+	"devDependencies": {
+		"@types/react": "19.3.3",
+		"astro": "7.4.13",
+		"effect": "4.1.5",
+		"emdash": "1.6.0",
+		"react": "19.3.1",
+		"takumi-js": "2.22.1",
+		"tsdown": "0.23.7",
+		"typescript": "6.0.3"
+	},
+	"peerDependencies": {
+		"astro": ">=7.4.7",
+		"effect": "^4.1.4",
+		"emdash": ">=1.5.0",
+		"react": ">=19",
+		"takumi-js": "^2.22.1"
+	}
+}

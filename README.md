@@ -8,6 +8,7 @@ npm packages by NUMOTEQ, maintained in a public pnpm monorepo and published unde
 | --- | --- | --- |
 | [`@numoteq/analytics-kit`](packages/analytics-kit) | First-party analytics for Cloudflare Workers and Astro: a proxy to self-hosted sGTM, server events, and the c15t container script. | Active |
 | [`@numoteq/emdash-plugin-ahasend`](packages/emdash-plugin-ahasend) | EmDash plugin that delivers transactional email through the AhaSend API. | Active |
+| [`@numoteq/emdash-kit`](packages/emdash-kit) | Server pieces for EmDash sites on Workers: signed social images drawn by Takumi, and icons derived from the admin's favicon. | Active |
 
 `@numoteq/sgtm-proxy` (formerly `@numoteq/emdash-plugin-sgtm`) was removed on 2026-10-25 and is deprecated on npm in favour of `@numoteq/analytics-kit`. `@numoteq/emdash-plugin-jetemail` and `@numoteq/emdash-plugin-forward-email` were removed on 2026-10-19 and are deprecated on npm in favour of `@numoteq/emdash-plugin-ahasend`.
 
