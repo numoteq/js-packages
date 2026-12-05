@@ -62,6 +62,23 @@ export class Assets extends Context.Service<
 	);
 }
 
+/**
+ * Takumi rejected a render, typically because an image in it cannot be decoded (a damaged upload a
+ * browser still shows). Without this the rejection would be a defect: a 500 with nothing logged.
+ */
+export class RenderFailed extends Schema.TaggedError<RenderFailed>()("EmdashKit.RenderFailed", {
+	what: Schema.String,
+	cause: Schema.Defect(),
+}) {}
+
+/** Runs a Takumi render or measure, failing with `RenderFailed` instead of dying. */
+export const takumi = <A>(what: string, run: () => Promise<A>) =>
+	Effect.tryPromise({ try: run, catch: (cause) => new RenderFailed({ what, cause }) });
+
+/** The message of a failure's cause, for a log line. */
+export const causeMessage = (cause: unknown) =>
+	cause instanceof Error ? cause.message : String(cause);
+
 /** A media file could not be read from EmDash's storage. */
 export class MediaUnavailable extends Schema.TaggedError<MediaUnavailable>()(
 	"EmdashKit.MediaUnavailable",

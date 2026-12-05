@@ -10,9 +10,11 @@ import {
 	MediaStorage,
 	ONE_DAY,
 	type SiteSettings,
+	causeMessage,
 	edgeCached,
 	notFound,
 	siteSettings,
+	takumi,
 } from "./internal/platform.js";
 
 export type { IconSource } from "./internal/icon.js";
@@ -125,7 +127,7 @@ export function favicon(options: FaviconOptions = {}): Favicon {
 			</div>
 		);
 		const images = [{ src: "favicon", data }];
-		const image = yield* Effect.promise(() =>
+		const image = yield* takumi(`favicon ${found.value.key}`, () =>
 			format === "ico"
 				? render(icon, { width: size, height: size, format, images })
 				: render(icon, { width: size, height: size, format, images }),
@@ -149,6 +151,10 @@ export function favicon(options: FaviconOptions = {}): Favicon {
 					Effect.logError(`favicon ${error.key} unreadable`).pipe(
 						Effect.as(HttpServerResponse.empty({ status: 500 })),
 					),
+				"EmdashKit.RenderFailed": (error) =>
+					Effect.logError(
+						`${error.what} cannot be drawn; upload it again as a valid PNG or JPEG: ${causeMessage(error.cause)}`,
+					).pipe(Effect.as(HttpServerResponse.empty({ status: 500 }))),
 			}),
 			edgeCached,
 		);

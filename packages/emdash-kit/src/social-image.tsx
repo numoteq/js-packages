@@ -12,9 +12,11 @@ import type { IconSource } from "./internal/icon.js";
 import {
 	Assets,
 	IMMUTABLE,
+	causeMessage,
 	edgeCached,
 	notFound,
 	siteSettings,
+	takumi,
 	workerConfig,
 } from "./internal/platform.js";
 
@@ -234,7 +236,7 @@ export function socialImage(options: SocialImageOptions): SocialImage {
 		const shared = yield* takumiOptions;
 		const [min, max] = sizes;
 		const fits = (size: number) =>
-			Effect.promise(() =>
+			takumi("social image title", () =>
 				measure(
 					<div style={{ display: "flex", width: box.width }}>
 						<Title text={title} size={size} clamp={false} />
@@ -250,7 +252,7 @@ export function socialImage(options: SocialImageOptions): SocialImage {
 		// The longest word stays whole: its width grows with the size, so it caps the size. A word too
 		// long even at the smallest size (a URL) breaks instead.
 		const longest = title.split(/\s+/).reduce((a, b) => (b.length > a.length ? b : a), "");
-		const { width: word = 0 } = yield* Effect.promise(() =>
+		const { width: word = 0 } = yield* takumi("social image title", () =>
 			measure(
 				<div style={{ display: "flex", whiteSpace: "nowrap" }}>
 					<Title text={longest} size={max} clamp={false} />
@@ -276,21 +278,32 @@ export function socialImage(options: SocialImageOptions): SocialImage {
 		const icon = options.icon ? yield* options.icon.bytes : Option.none<Uint8Array>();
 		const shared = yield* takumiOptions;
 		const size = yield* titleSize(title);
-		const png = yield* Effect.promise(() =>
-			render(
-				<Card
-					title={title}
-					badge={badge}
-					siteName={settings.title ?? ""}
-					icon={Option.isSome(icon) ? "icon" : null}
-					titleSize={size}
-				/>,
-				{
-					...shared,
-					width,
-					height,
-					images: Option.isSome(icon) ? [{ src: "icon", data: icon.value }] : [],
-				},
+		const paint = (data: Option.Option<Uint8Array>) =>
+			takumi("social image", () =>
+				render(
+					<Card
+						title={title}
+						badge={badge}
+						siteName={settings.title ?? ""}
+						icon={Option.isSome(data) ? "icon" : null}
+						titleSize={size}
+					/>,
+					{
+						...shared,
+						width,
+						height,
+						images: Option.isSome(data) ? [{ src: "icon", data: data.value }] : [],
+					},
+				),
+			);
+		// The icon is decoration: a damaged favicon upload costs the card its icon, not the card.
+		const png = yield* paint(icon).pipe(
+			Effect.catchTag("EmdashKit.RenderFailed", (error) =>
+				Option.isNone(icon)
+					? Effect.fail(error)
+					: Effect.logError(
+							`social image drawn without the favicon, which cannot be drawn: ${causeMessage(error.cause)}`,
+						).pipe(Effect.andThen(paint(Option.none()))),
 			),
 		);
 		return new Uint8Array(png);
@@ -322,6 +335,10 @@ export function socialImage(options: SocialImageOptions): SocialImage {
 				),
 			"EmdashKit.MediaUnavailable": (error) =>
 				Effect.logError(`social image: icon ${error.key} unreadable`).pipe(
+					Effect.as(HttpServerResponse.empty({ status: 500 })),
+				),
+			"EmdashKit.RenderFailed": (error) =>
+				Effect.logError(`${error.what} failed: ${causeMessage(error.cause)}`).pipe(
 					Effect.as(HttpServerResponse.empty({ status: 500 })),
 				),
 		}),
