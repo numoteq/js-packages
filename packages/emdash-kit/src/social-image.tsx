@@ -313,13 +313,23 @@ export function socialImage(options: SocialImageOptions): SocialImage {
 		const params = yield* HttpServerRequest.schemaSearchParams(Params).pipe(
 			Effect.mapError(() => new InvalidUrl()),
 		);
-		const version = yield* (yield* Design).version;
-		if (params.v !== version) return yield* new InvalidUrl();
 		const valid = yield* (yield* Signer).verify(
-			payload(params.title, params.badge, version),
+			payload(params.title, params.badge, params.v),
 			params.s,
 		);
 		if (!valid) return yield* new InvalidUrl();
+		// A URL signed for an earlier design or favicon still names a text this site made: a share
+		// made before the change, or a page rendered by an isolate whose settings were a moment
+		// behind. It leads to the image of the current version instead of breaking.
+		const version = yield* (yield* Design).version;
+		if (params.v !== version) {
+			const current = yield* url({ title: params.title, badge: params.badge });
+			if (!current) return yield* new InvalidUrl();
+			return HttpServerResponse.redirect(current, {
+				status: 302,
+				headers: { "cache-control": "no-store" },
+			});
+		}
 		const png = yield* draw(params.title, params.badge);
 		return HttpServerResponse.uint8Array(png, {
 			contentType: "image/png",
