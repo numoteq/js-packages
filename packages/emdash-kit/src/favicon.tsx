@@ -1,23 +1,19 @@
 import type { APIRoute } from "astro";
+import { getSiteSettings } from "emdash";
 import { Effect, Layer, Option, Schema } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { render } from "takumi-js";
 
 import { astroRuntime } from "./internal/astro.js";
-import type { ImageSource } from "./internal/image.js";
 import {
 	IMMUTABLE,
 	MediaStorage,
 	ONE_DAY,
-	type SiteSettings,
 	causeMessage,
 	edgeCached,
 	notFound,
-	siteSettings,
 	takumi,
 } from "./internal/platform.js";
-
-export type { ImageSource } from "./internal/image.js";
 
 export interface FaviconOptions {
 	/** Where the site serves `icons/[file].ts`; default `/icons`. */
@@ -50,8 +46,6 @@ export interface Favicon {
 	readonly links: () => Promise<ReadonlyArray<IconLink>>;
 	/** The manifest's icons; none when the admin has no favicon. */
 	readonly manifestIcons: () => Promise<ReadonlyArray<ManifestIcon>>;
-	/** The admin's favicon, for a social image to show. */
-	readonly icon: ImageSource;
 }
 
 interface IconSpec {
@@ -73,6 +67,8 @@ const MIN_SOURCE = 512;
 /** The admin has no favicon (Settings > General). */
 class MissingFavicon extends Schema.TaggedError<MissingFavicon>()("EmdashKit.MissingFavicon", {}) {}
 
+type SiteSettings = Awaited<ReturnType<typeof getSiteSettings>>;
+
 interface Source {
 	readonly key: string;
 	readonly version: string;
@@ -93,7 +89,8 @@ const sourceOf = (settings: SiteSettings): Option.Option<Source> => {
 		: Option.none();
 };
 
-const source = siteSettings.pipe(Effect.map(sourceOf));
+// EmDash caches the settings for the request.
+const source = Effect.promise(() => getSiteSettings()).pipe(Effect.map(sourceOf));
 
 const bytesOf = (found: Source) =>
 	Effect.flatMap(MediaStorage, (storage) => storage.read(found.key));
@@ -207,16 +204,5 @@ export function favicon(options: FaviconOptions = {}): Favicon {
 					),
 				),
 			),
-		icon: {
-			version: source.pipe(Effect.map(Option.map(({ version }) => version))),
-			bytes: source.pipe(
-				Effect.flatMap(
-					Option.match({
-						onNone: () => Effect.succeedNone,
-						onSome: (found) => bytesOf(found).pipe(Effect.map(Option.some)),
-					}),
-				),
-			),
-		},
 	};
 }

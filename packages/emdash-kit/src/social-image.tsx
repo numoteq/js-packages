@@ -2,80 +2,82 @@ import type { APIRoute } from "astro";
 import { Config, Context, Effect, Layer, Option, Redacted, Result, Schema } from "effect";
 import { Digest, Kdf, Mac, SecureRandom } from "effect/crypto";
 import { Hex } from "effect/encoding";
-import { HttpMiddleware, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import type { ReactElement } from "react";
 import { measure, render } from "takumi-js";
 
 import { astroRuntime } from "./internal/astro.js";
 import { type FallbackFont, Fonts } from "./internal/fonts.js";
-import { type ImageSource, imageBytes, imageVersion } from "./internal/image.js";
+import { type Media, storageKey } from "./internal/media.js";
 import {
 	Assets,
 	IMMUTABLE,
+	MediaStorage,
+	type MediaUnavailable,
 	causeMessage,
 	edgeCached,
 	notFound,
-	siteSettings,
 	takumi,
 	workerConfig,
 } from "./internal/platform.js";
 
 export type { FallbackFont } from "./internal/fonts.js";
-export { type ImageSource, mediaImage } from "./internal/image.js";
+export type { Media } from "./internal/media.js";
 
-/** What a page's image says. */
-export interface SocialImageText {
-	readonly title: string;
-	/** What kind of content it is (a post, a case study); none on a plain page. */
-	readonly badge?: string | undefined;
-}
+/**
+ * What a page's image says, as the page gives it to `url()`: any strings the card draws, such as a
+ * title, a badge or a category. The URL carries them signed, and the route gets them back.
+ */
+export type SocialImageParams = Readonly<Record<string, string>>;
 
-/** What the site's card component receives. */
-export interface CardProps {
-	readonly title: string;
-	readonly badge: string | undefined;
-	readonly siteName: string;
-	/** The `src` of the icon image, or null when the site has none. */
-	readonly icon: string | null;
-	/** The `src` of the logo image, or null when the site has none. */
-	readonly logo: string | null;
-	/** The title's font size in px, the largest that fits `title.box`. */
-	readonly titleSize: number;
-}
-
-/** What the site's title component receives; the card renders the same component. */
-export interface TitleProps {
+/** How `fit` sizes a text. */
+export interface FitOptions {
 	readonly text: string;
-	readonly size: number;
-	/** True in the final render: clamp to `maxLines` instead of overflowing. */
-	readonly clamp: boolean;
+	/** The text as the card draws it at a size, unclamped and without its own width: the box sets it. */
+	readonly draw: (text: string, size: number) => ReactElement;
+	/** The room the card leaves the text, in px. */
+	readonly box: { readonly width: number; readonly height: number };
+	/** The text's line height as a multiple of its size. */
+	readonly lineHeight: number;
+	/** Default 4. Past it at the smallest size, the card should clamp the text. */
+	readonly maxLines?: number;
+	/** Smallest and largest font size in px; default 48 to 96. */
+	readonly sizes?: readonly [number, number];
 }
+
+/** What the site's route gets to build its card. */
+export interface CardContext {
+	readonly params: SocialImageParams;
+	/**
+	 * The largest size in `sizes` at which the text fits the box in `maxLines`, measured by Takumi
+	 * with the site's fonts. The longest word caps it, so no word breaks, unless one does not fit even
+	 * at the smallest size (a URL).
+	 */
+	readonly fit: (options: FitOptions) => Promise<number>;
+	/**
+	 * The `src` of an `<img>` in the card for an image field's value or a media setting
+	 * (`settings.favicon`), read from EmDash's storage; null without a stored file. An image Takumi
+	 * cannot decode is logged and the card is built again with every `media()` null.
+	 */
+	readonly media: (value: Media | null | undefined) => Promise<string | null>;
+}
+
+/** The site's card for a page's params; null when it has none, which answers 404. */
+export type CardBuilder = (context: CardContext) => Promise<ReactElement | null>;
 
 export interface SocialImageOptions {
-	/** The card, drawn with the site's own classes and tokens. */
-	readonly card: (props: CardProps) => ReactElement;
-	readonly title: {
-		/** The title as the card draws it, without its own width: the box sets it. */
-		readonly component: (props: TitleProps) => ReactElement;
-		/** The room the card leaves the title, in px. */
-		readonly box: { readonly width: number; readonly height: number };
-		/** The title's line height as a multiple of its size. */
-		readonly lineHeight: number;
-		/** Default 4. Past it at the smallest size, the title is clamped. */
-		readonly maxLines?: number;
-		/** Smallest and largest font size in px; default 48 to 96. */
-		readonly sizes?: readonly [number, number];
-	};
 	/** The site's compiled stylesheet, e.g. `import css from "@/styles/global.css?inline"`. */
 	readonly css: string;
 	/** The card module's source (`?raw`), so editing the card gives every image a new URL. */
 	readonly source: string;
 	/** Fonts for characters the site's fonts lack, such as emoji; loaded only when a text needs them. */
 	readonly fallbackFonts?: ReadonlyArray<FallbackFont>;
-	/** A square mark, such as `favicon.icon`; without it the card has none. */
-	readonly icon?: ImageSource;
-	/** The site's logo, such as `mediaImage()` of a logo field; without it the card has none. */
-	readonly logo?: ImageSource;
+	/**
+	 * What the card draws besides its params, such as the site name and the IDs of its images. A
+	 * change gives every image a new URL. Runs for every page, so it should read what EmDash caches
+	 * for the request.
+	 */
+	readonly version?: () => Promise<string>;
 	/** The route that serves the image; default `/social-image.png`. */
 	readonly path?: string;
 	/** Default 1200 × 630. */
@@ -84,31 +86,37 @@ export interface SocialImageOptions {
 }
 
 export interface SocialImage {
-	/** The handler of the image route. */
-	readonly GET: APIRoute;
+	/** The handler of the image route, drawing the card `build` returns. */
+	readonly route: (build: CardBuilder) => APIRoute;
 	/**
-	 * The signed path of a page's image, or null when the site has no name or no
+	 * The signed path of a page's image, or null when the params are all empty or the site has no
 	 * `EMDASH_ENCRYPTION_KEY`. Only this server can make one, so nobody can render their own text
-	 * with the site's name on it.
+	 * under the site's name.
 	 */
-	readonly url: (text: SocialImageText) => Promise<string | null>;
+	readonly url: (params: SocialImageParams) => Promise<string | null>;
 	readonly width: number;
 	readonly height: number;
 }
 
-/** The URL is not one this server signed for the current design and text. */
+/** The URL is not one this server signed for the current version and params. */
 class InvalidUrl extends Schema.TaggedError<InvalidUrl>()("EmdashKit.InvalidUrl", {}) {}
 
-/** The site has no `EMDASH_ENCRYPTION_KEY`, or no name, so it has no images. */
+/** The site has no `EMDASH_ENCRYPTION_KEY`, so it has no images. */
 class Unavailable extends Schema.TaggedError<Unavailable>()("EmdashKit.SocialImageUnavailable", {
 	reason: Schema.String,
+}) {}
+
+/** The site's `version` or card builder threw. */
+class SiteFailed extends Schema.TaggedError<SiteFailed>()("EmdashKit.SiteFailed", {
+	what: Schema.String,
+	cause: Schema.Defect(),
 }) {}
 
 const encoder = new TextEncoder();
 // The derived key is for this purpose only; EmDash encrypts plugin secrets with the key itself.
 const KEY_INFO = encoder.encode("@numoteq/emdash-kit/social-image");
 
-/** HMAC over an image's text and version, with a key derived from EmDash's encryption key. */
+/** HMAC over an image's params and version, with a key derived from EmDash's encryption key. */
 class Signer extends Context.Service<
 	Signer,
 	{
@@ -171,60 +179,63 @@ class Signer extends Context.Service<
 	);
 }
 
-/** The image's version: the card's code, stylesheet and fonts, the site name and its images. */
-class Design extends Context.Service<
-	Design,
-	{ readonly version: Effect.Effect<string, Unavailable> }
->()("@numoteq/emdash-kit/social-image/design") {
+/** The part of the version the kit draws with: the card's source, the stylesheet and the fonts. */
+class Design extends Context.Service<Design, { readonly hash: string }>()(
+	"@numoteq/emdash-kit/social-image/design",
+) {
 	static layer(
-		options: Pick<SocialImageOptions, "source" | "css" | "icon" | "logo">,
+		options: Pick<SocialImageOptions, "source" | "css">,
 	): Layer.Layer<Design, never, Fonts> {
 		return Layer.effect(
 			Design,
 			Effect.gen(function* () {
 				const digest = yield* Digest.Digest;
 				const fonts = yield* Fonts;
-				const sha256 = (text: string) => digest.digestHex(Digest.sha256, encoder.encode(text));
-				const design = yield* sha256([options.source, options.css, fonts.fingerprint].join("\0"));
-				return {
-					version: Effect.gen(function* () {
-						const settings = yield* siteSettings;
-						if (!settings.title) return yield* new Unavailable({ reason: "the site has no name" });
-						const { icon, logo } = yield* Effect.all({
-							icon: imageVersion(options.icon),
-							logo: imageVersion(options.logo),
-						});
-						return (yield* sha256([design, settings.title, icon, logo].join("\0"))).slice(0, 12);
-					}),
-				};
+				const text = [options.source, options.css, fonts.fingerprint].join("\0");
+				return { hash: yield* digest.digestHex(Digest.sha256, encoder.encode(text)) };
 			}),
 		).pipe(Layer.provide(Digest.layerWebCrypto));
 	}
 }
 
-/** What a signature covers: the text and the version it was made for. */
-const payload = (title: string, badge: string | undefined, version: string) =>
-	encoder.encode([title, badge ?? "", version].join("\0"));
+/** Query keys of the URL itself; params cannot use them. */
+const RESERVED = new Set(["v", "s"]);
 
-const Params = Schema.Struct({
-	title: Schema.NonEmptyString,
-	badge: Schema.optionalKey(Schema.String),
-	v: Schema.String,
-	s: Schema.String,
-});
+/** The params as the signature covers them: trimmed, the empty ones left out, sorted by key. */
+const canonical = (params: SocialImageParams): ReadonlyArray<readonly [string, string]> =>
+	Object.entries(params)
+		.map(([key, value]) => [key, value.trim()] as const)
+		.filter(([, value]) => value !== "")
+		.toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+
+/** What a signature covers: the version and the params. */
+const payload = (version: string, params: ReadonlyArray<readonly [string, string]>) =>
+	encoder.encode(JSON.stringify([version, params]));
 
 export function socialImage(options: SocialImageOptions): SocialImage {
 	const path = options.path ?? "/social-image.png";
 	const width = options.width ?? 1200;
 	const height = options.height ?? 630;
-	const { component: Title, box, lineHeight, maxLines = 4, sizes = [48, 96] } = options.title;
-	const Card = options.card;
 
-	const layer = Layer.mergeAll(Signer.layer, Design.layer(options)).pipe(
+	const layer = Layer.mergeAll(Signer.layer, Design.layer(options), Digest.layerWebCrypto).pipe(
 		Layer.provideMerge(Fonts.layer(options.fallbackFonts ?? [])),
 		Layer.provideMerge(Assets.layer),
 	);
 	const runtime = astroRuntime(layer);
+
+	const siteVersion = Effect.tryPromise({
+		try: async () => (options.version ? await options.version() : ""),
+		catch: (cause) => new SiteFailed({ what: "version", cause }),
+	});
+
+	/** The image version: the design and the site's version. */
+	const version = Effect.gen(function* () {
+		const { hash } = yield* Design;
+		const site = yield* siteVersion;
+		const digest = yield* Digest.Digest;
+		const text = encoder.encode(`${hash}\0${site}`);
+		return (yield* digest.digestHex(Digest.sha256, text)).slice(0, 12);
+	});
 
 	const takumiOptions = Effect.gen(function* () {
 		const fonts = yield* Fonts;
@@ -236,16 +247,20 @@ export function socialImage(options: SocialImageOptions): SocialImage {
 		};
 	});
 
-	/** The largest size in `sizes` whose title fits the box; below the smallest the card clamps it. */
-	const titleSize = Effect.fn("SocialImage.titleSize")(function* (title: string) {
+	const fit = Effect.fn("SocialImage.fit")(function* ({
+		text,
+		draw,
+		box,
+		lineHeight,
+		maxLines = 4,
+		sizes = [48, 96],
+	}: FitOptions) {
 		const shared = yield* takumiOptions;
 		const [min, max] = sizes;
 		const fits = (size: number) =>
-			takumi("social image title", () =>
+			takumi("social image text", () =>
 				measure(
-					<div style={{ display: "flex", width: box.width }}>
-						<Title text={title} size={size} clamp={false} />
-					</div>,
+					<div style={{ display: "flex", width: box.width }}>{draw(text, size)}</div>,
 					shared,
 				),
 			).pipe(
@@ -256,12 +271,10 @@ export function socialImage(options: SocialImageOptions): SocialImage {
 			);
 		// The longest word stays whole: its width grows with the size, so it caps the size. A word too
 		// long even at the smallest size (a URL) breaks instead.
-		const longest = title.split(/\s+/).reduce((a, b) => (b.length > a.length ? b : a), "");
-		const { width: word = 0 } = yield* takumi("social image title", () =>
+		const longest = text.split(/\s+/).reduce((a, b) => (b.length > a.length ? b : a), "");
+		const { width: word = 0 } = yield* takumi("social image text", () =>
 			measure(
-				<div style={{ display: "flex", whiteSpace: "nowrap" }}>
-					<Title text={longest} size={max} clamp={false} />
-				</div>,
+				<div style={{ display: "flex", whiteSpace: "nowrap" }}>{draw(longest, max)}</div>,
 				shared,
 			),
 		);
@@ -278,111 +291,146 @@ export function socialImage(options: SocialImageOptions): SocialImage {
 		return low;
 	});
 
-	const draw = Effect.fn("SocialImage.draw")(function* (title: string, badge: string | undefined) {
-		const settings = yield* siteSettings;
-		const { icon, logo } = yield* Effect.all({
-			icon: imageBytes(options.icon),
-			logo: imageBytes(options.logo),
-		});
-		const images = [
-			...Option.toArray(Option.map(icon, (data) => ({ src: "icon", data }))),
-			...Option.toArray(Option.map(logo, (data) => ({ src: "logo", data }))),
-		];
+	/** The site's card for the params as a PNG; none when the site has no card for them. */
+	const draw = Effect.fn("SocialImage.draw")(function* (
+		build: CardBuilder,
+		params: SocialImageParams,
+	) {
+		const run = Effect.runPromiseWith(yield* Effect.context<Fonts | MediaStorage>());
 		const shared = yield* takumiOptions;
-		const size = yield* titleSize(title);
-		const paint = (drawn: typeof images) =>
-			takumi("social image", () =>
-				render(
-					<Card
-						title={title}
-						badge={badge}
-						siteName={settings.title ?? ""}
-						icon={drawn.some((image) => image.src === "icon") ? "icon" : null}
-						logo={drawn.some((image) => image.src === "logo") ? "logo" : null}
-						titleSize={size}
-					/>,
-					{ ...shared, width, height, images: drawn },
-				),
+		let unreadable: MediaUnavailable | undefined;
+		const read = (key: string) =>
+			Effect.flatMap(MediaStorage, (storage) => storage.read(key)).pipe(
+				Effect.tapError((error) => Effect.sync(() => (unreadable = error))),
 			);
+		const card = (withMedia: boolean) => {
+			// Takumi gets the files by name: a data: URI it cannot decode it would leave out without a word.
+			const images = new Map<string, Uint8Array>();
+			return Effect.tryPromise({
+				try: () =>
+					build({
+						params,
+						fit: (fitOptions) => run(fit(fitOptions)),
+						media: async (value) => {
+							const key = withMedia ? storageKey(value) : undefined;
+							if (!key) return null;
+							const src = `media:${key}`;
+							images.set(src, await run(read(key)));
+							return src;
+						},
+					}),
+				// Storage that does not answer fails the image without caching it, so the next request tries again.
+				catch: (cause) => unreadable ?? new SiteFailed({ what: "the card", cause }),
+			}).pipe(
+				Effect.map((element) => (element ? Option.some({ element, images }) : Option.none())),
+			);
+		};
+		const paint = ({
+			element,
+			images,
+		}: {
+			element: ReactElement;
+			images: Map<string, Uint8Array>;
+		}) =>
+			takumi("social image", () =>
+				render(element, {
+					...shared,
+					width,
+					height,
+					images: [...images].map(([src, data]) => ({ src, data })),
+				}),
+			);
+		const built = yield* card(true);
+		if (Option.isNone(built)) return Option.none<Uint8Array>();
 		// The images are decoration: a damaged upload costs the card its images, not the card.
-		const png = yield* paint(images).pipe(
+		const png = yield* paint(built.value).pipe(
 			Effect.catchTag("EmdashKit.RenderFailed", (error) =>
-				images.length === 0
-					? Effect.fail(error)
-					: Effect.logError(
-							`social image drawn without its ${images.map((image) => image.src).join(" and ")}, which cannot be drawn: ${causeMessage(error.cause)}`,
-						).pipe(Effect.andThen(paint([]))),
+				built.value.images.size > 0
+					? Effect.logError(
+							`social image drawn without its media, which Takumi cannot draw: ${causeMessage(error.cause)}`,
+						).pipe(
+							Effect.andThen(card(false)),
+							Effect.flatMap(Option.match({ onNone: () => Effect.fail(error), onSome: paint })),
+						)
+					: Effect.fail(error),
 			),
 		);
-		return new Uint8Array(png);
+		return Option.some(new Uint8Array(png));
 	});
 
-	const app = Effect.gen(function* () {
-		const params = yield* HttpServerRequest.schemaSearchParams(Params).pipe(
-			Effect.mapError(() => new InvalidUrl()),
-		);
-		const valid = yield* (yield* Signer).verify(
-			payload(params.title, params.badge, params.v),
-			params.s,
-		);
-		if (!valid) return yield* new InvalidUrl();
-		// A URL signed for an earlier design or favicon still names a text this site made: a share
-		// made before the change, or a page rendered by an isolate whose settings were a moment
-		// behind. It leads to the image of the current version instead of breaking.
-		const version = yield* (yield* Design).version;
-		if (params.v !== version) {
-			const current = yield* url({ title: params.title, badge: params.badge });
-			if (!current) return yield* new InvalidUrl();
-			return HttpServerResponse.redirect(current, {
-				status: 302,
-				headers: { "cache-control": "no-store" },
-			});
+	const url = Effect.fn("SocialImage.url")(function* (params: SocialImageParams) {
+		const reserved = Object.keys(params).filter((key) => RESERVED.has(key));
+		if (reserved.length > 0) {
+			return yield* Effect.die(new Error(`social image params cannot use ${reserved.join(", ")}`));
 		}
-		const png = yield* draw(params.title, params.badge);
-		return HttpServerResponse.uint8Array(png, {
-			contentType: "image/png",
-			headers: { "cache-control": IMMUTABLE },
-		});
-	}).pipe(
-		Effect.catchTags({
-			"EmdashKit.InvalidUrl": () => Effect.succeed(notFound()),
-			"EmdashKit.SocialImageUnavailable": () => Effect.succeed(notFound()),
-			"EmdashKit.AssetUnavailable": (error) =>
-				Effect.logError(`social image: ${error.path} answered ${error.status}`).pipe(
-					Effect.as(HttpServerResponse.empty({ status: 500 })),
-				),
-			"EmdashKit.MediaUnavailable": (error) =>
-				Effect.logError(`social image: media ${error.key} unreadable`).pipe(
-					Effect.as(HttpServerResponse.empty({ status: 500 })),
-				),
-			"EmdashKit.RenderFailed": (error) =>
-				Effect.logError(`${error.what} failed: ${causeMessage(error.cause)}`).pipe(
-					Effect.as(HttpServerResponse.empty({ status: 500 })),
-				),
-		}),
-		edgeCached,
-		HttpMiddleware.searchParamsParser,
-	);
-
-	const url = Effect.fn("SocialImage.url")(function* ({ title, badge }: SocialImageText) {
-		const text = title.trim();
-		if (!text) return null;
-		const version = yield* (yield* Design).version;
-		const signature = yield* (yield* Signer).sign(payload(text, badge || undefined, version));
-		const params = new URLSearchParams({
-			title: text,
-			...(badge ? { badge } : {}),
-			v: version,
-			s: signature,
-		});
-		return `${path}?${params}`;
+		const entries = canonical(params);
+		if (entries.length === 0) return null;
+		const current = yield* version;
+		const signature = yield* (yield* Signer).sign(payload(current, entries));
+		const query = new URLSearchParams(entries.map(([key, value]) => [key, value]));
+		query.set("v", current);
+		query.set("s", signature);
+		return `${path}?${query}`;
 	});
+
+	const app = (build: CardBuilder) =>
+		Effect.gen(function* () {
+			const request = yield* HttpServerRequest.HttpServerRequest;
+			const query = [...new URL(request.url, "http://site").searchParams];
+			const keys = query.map(([key]) => key);
+			if (new Set(keys).size !== keys.length) return yield* new InvalidUrl();
+			const { v, s, ...params } = Object.fromEntries(query);
+			if (!v || !s) return yield* new InvalidUrl();
+			const entries = canonical(params);
+			// Only what url() makes: trimmed, nothing empty, so one image has one URL.
+			if (entries.length !== keys.length - 2) return yield* new InvalidUrl();
+			if (entries.some(([key, value]) => params[key] !== value)) return yield* new InvalidUrl();
+			if (!(yield* (yield* Signer).verify(payload(v, entries), s))) return yield* new InvalidUrl();
+			// A URL signed for an earlier version still names params this site made: a share made before
+			// a change, or a page rendered by an isolate a moment behind. It leads to the current image.
+			if (v !== (yield* version)) {
+				const current = yield* url(params);
+				if (!current) return yield* new InvalidUrl();
+				return HttpServerResponse.redirect(current, {
+					status: 302,
+					headers: { "cache-control": "no-store" },
+				});
+			}
+			const png = yield* draw(build, params);
+			if (Option.isNone(png)) return notFound();
+			return HttpServerResponse.uint8Array(png.value, {
+				contentType: "image/png",
+				headers: { "cache-control": IMMUTABLE },
+			});
+		}).pipe(
+			Effect.catchTags({
+				"EmdashKit.InvalidUrl": () => Effect.succeed(notFound()),
+				"EmdashKit.SocialImageUnavailable": () => Effect.succeed(notFound()),
+				"EmdashKit.AssetUnavailable": (error) =>
+					Effect.logError(`social image: ${error.path} answered ${error.status}`).pipe(
+						Effect.as(HttpServerResponse.empty({ status: 500 })),
+					),
+				"EmdashKit.MediaUnavailable": (error) =>
+					Effect.logError(`social image: media ${error.key} unreadable`).pipe(
+						Effect.as(HttpServerResponse.empty({ status: 500 })),
+					),
+				"EmdashKit.RenderFailed": (error) =>
+					Effect.logError(`${error.what} failed: ${causeMessage(error.cause)}`).pipe(
+						Effect.as(HttpServerResponse.empty({ status: 500 })),
+					),
+				"EmdashKit.SiteFailed": (error) =>
+					Effect.logError(`social image: ${error.what} threw: ${causeMessage(error.cause)}`).pipe(
+						Effect.as(HttpServerResponse.empty({ status: 500 })),
+					),
+			}),
+			edgeCached,
+		);
 
 	return {
-		GET: runtime.route(app),
-		url: (text) =>
+		route: (build) => runtime.route(app(build)),
+		url: (params) =>
 			runtime.run(
-				url(text).pipe(
+				url(params).pipe(
 					Effect.catchTag("EmdashKit.SocialImageUnavailable", () => Effect.succeed(null)),
 				),
 			),

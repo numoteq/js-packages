@@ -4,5 +4,5 @@
 		"jsx": "react-jsx",
 		"types": ["astro/client"]
 	},
-	"include": ["src"]
+	"include": ["src", "tests", "vitest.config.ts"]
 }

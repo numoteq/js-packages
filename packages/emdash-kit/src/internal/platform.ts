@@ -1,5 +1,4 @@
 import { env, waitUntil } from "cloudflare:workers";
-import { getSiteSettings } from "emdash";
 import {
 	Cache,
 	ConfigProvider,
@@ -12,11 +11,6 @@ import {
 	Schema,
 } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
-
-export type SiteSettings = Awaited<ReturnType<typeof getSiteSettings>>;
-
-/** The site settings of the current request; EmDash caches them per request. */
-export const siteSettings = Effect.promise(() => getSiteSettings());
 
 /** Config read from the Worker's bindings and secrets. */
 export const workerConfig = ConfigProvider.layer(ConfigProvider.fromUnknown(env));
