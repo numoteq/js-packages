@@ -4,7 +4,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { render } from "takumi-js";
 
 import { astroRuntime } from "./internal/astro.js";
-import type { IconSource } from "./internal/icon.js";
+import type { ImageSource } from "./internal/image.js";
 import {
 	IMMUTABLE,
 	MediaStorage,
@@ -17,7 +17,7 @@ import {
 	takumi,
 } from "./internal/platform.js";
 
-export type { IconSource } from "./internal/icon.js";
+export type { ImageSource } from "./internal/image.js";
 
 export interface FaviconOptions {
 	/** Where the site serves `icons/[file].ts`; default `/icons`. */
@@ -51,7 +51,7 @@ export interface Favicon {
 	/** The manifest's icons; none when the admin has no favicon. */
 	readonly manifestIcons: () => Promise<ReadonlyArray<ManifestIcon>>;
 	/** The admin's favicon, for a social image to show. */
-	readonly icon: IconSource;
+	readonly icon: ImageSource;
 }
 
 interface IconSpec {

@@ -8,7 +8,7 @@ import { measure, render } from "takumi-js";
 
 import { astroRuntime } from "./internal/astro.js";
 import { type FallbackFont, Fonts } from "./internal/fonts.js";
-import type { IconSource } from "./internal/icon.js";
+import { type ImageSource, imageBytes, imageVersion } from "./internal/image.js";
 import {
 	Assets,
 	IMMUTABLE,
@@ -21,7 +21,7 @@ import {
 } from "./internal/platform.js";
 
 export type { FallbackFont } from "./internal/fonts.js";
-export type { IconSource } from "./internal/icon.js";
+export { type ImageSource, mediaImage } from "./internal/image.js";
 
 /** What a page's image says. */
 export interface SocialImageText {
@@ -37,6 +37,8 @@ export interface CardProps {
 	readonly siteName: string;
 	/** The `src` of the icon image, or null when the site has none. */
 	readonly icon: string | null;
+	/** The `src` of the logo image, or null when the site has none. */
+	readonly logo: string | null;
 	/** The title's font size in px, the largest that fits `title.box`. */
 	readonly titleSize: number;
 }
@@ -70,8 +72,10 @@ export interface SocialImageOptions {
 	readonly source: string;
 	/** Fonts for characters the site's fonts lack, such as emoji; loaded only when a text needs them. */
 	readonly fallbackFonts?: ReadonlyArray<FallbackFont>;
-	/** The image next to the site name; without it the card has none. */
-	readonly icon?: IconSource;
+	/** A square mark, such as `favicon.icon`; without it the card has none. */
+	readonly icon?: ImageSource;
+	/** The site's logo, such as `mediaImage()` of a logo field; without it the card has none. */
+	readonly logo?: ImageSource;
 	/** The route that serves the image; default `/social-image.png`. */
 	readonly path?: string;
 	/** Default 1200 × 630. */
@@ -167,13 +171,13 @@ class Signer extends Context.Service<
 	);
 }
 
-/** The image's version: the card's code, stylesheet and fonts, the site name and the icon. */
+/** The image's version: the card's code, stylesheet and fonts, the site name and its images. */
 class Design extends Context.Service<
 	Design,
 	{ readonly version: Effect.Effect<string, Unavailable> }
 >()("@numoteq/emdash-kit/social-image/design") {
 	static layer(
-		options: Pick<SocialImageOptions, "source" | "css" | "icon">,
+		options: Pick<SocialImageOptions, "source" | "css" | "icon" | "logo">,
 	): Layer.Layer<Design, never, Fonts> {
 		return Layer.effect(
 			Design,
@@ -186,10 +190,11 @@ class Design extends Context.Service<
 					version: Effect.gen(function* () {
 						const settings = yield* siteSettings;
 						if (!settings.title) return yield* new Unavailable({ reason: "the site has no name" });
-						const icon = options.icon
-							? Option.getOrElse(yield* options.icon.version, () => "")
-							: "";
-						return (yield* sha256([design, settings.title, icon].join("\0"))).slice(0, 12);
+						const { icon, logo } = yield* Effect.all({
+							icon: imageVersion(options.icon),
+							logo: imageVersion(options.logo),
+						});
+						return (yield* sha256([design, settings.title, icon, logo].join("\0"))).slice(0, 12);
 					}),
 				};
 			}),
@@ -275,35 +280,38 @@ export function socialImage(options: SocialImageOptions): SocialImage {
 
 	const draw = Effect.fn("SocialImage.draw")(function* (title: string, badge: string | undefined) {
 		const settings = yield* siteSettings;
-		const icon = options.icon ? yield* options.icon.bytes : Option.none<Uint8Array>();
+		const { icon, logo } = yield* Effect.all({
+			icon: imageBytes(options.icon),
+			logo: imageBytes(options.logo),
+		});
+		const images = [
+			...Option.toArray(Option.map(icon, (data) => ({ src: "icon", data }))),
+			...Option.toArray(Option.map(logo, (data) => ({ src: "logo", data }))),
+		];
 		const shared = yield* takumiOptions;
 		const size = yield* titleSize(title);
-		const paint = (data: Option.Option<Uint8Array>) =>
+		const paint = (drawn: typeof images) =>
 			takumi("social image", () =>
 				render(
 					<Card
 						title={title}
 						badge={badge}
 						siteName={settings.title ?? ""}
-						icon={Option.isSome(data) ? "icon" : null}
+						icon={drawn.some((image) => image.src === "icon") ? "icon" : null}
+						logo={drawn.some((image) => image.src === "logo") ? "logo" : null}
 						titleSize={size}
 					/>,
-					{
-						...shared,
-						width,
-						height,
-						images: Option.isSome(data) ? [{ src: "icon", data: data.value }] : [],
-					},
+					{ ...shared, width, height, images: drawn },
 				),
 			);
-		// The icon is decoration: a damaged favicon upload costs the card its icon, not the card.
-		const png = yield* paint(icon).pipe(
+		// The images are decoration: a damaged upload costs the card its images, not the card.
+		const png = yield* paint(images).pipe(
 			Effect.catchTag("EmdashKit.RenderFailed", (error) =>
-				Option.isNone(icon)
+				images.length === 0
 					? Effect.fail(error)
 					: Effect.logError(
-							`social image drawn without the favicon, which cannot be drawn: ${causeMessage(error.cause)}`,
-						).pipe(Effect.andThen(paint(Option.none()))),
+							`social image drawn without its ${images.map((image) => image.src).join(" and ")}, which cannot be drawn: ${causeMessage(error.cause)}`,
+						).pipe(Effect.andThen(paint([]))),
 			),
 		);
 		return new Uint8Array(png);
@@ -344,7 +352,7 @@ export function socialImage(options: SocialImageOptions): SocialImage {
 					Effect.as(HttpServerResponse.empty({ status: 500 })),
 				),
 			"EmdashKit.MediaUnavailable": (error) =>
-				Effect.logError(`social image: icon ${error.key} unreadable`).pipe(
+				Effect.logError(`social image: media ${error.key} unreadable`).pipe(
 					Effect.as(HttpServerResponse.empty({ status: 500 })),
 				),
 			"EmdashKit.RenderFailed": (error) =>

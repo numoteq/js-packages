@@ -23,10 +23,11 @@ One file in the site holds both modules:
 // src/utils/images.ts
 import emojiFont from "@sableclient/twemoji-font/files/twemoji.woff2?url";
 import { favicon as createFavicon } from "@numoteq/emdash-kit/favicon";
-import { socialImage as createSocialImage } from "@numoteq/emdash-kit/social-image";
+import { mediaImage, socialImage as createSocialImage } from "@numoteq/emdash-kit/social-image";
 import cardSource from "@/components/ui/social-image/card.tsx?raw";
 import { Card, CardTitle, TITLE_BOX, TITLE_LINE_HEIGHT } from "@/components/ui/social-image/card";
 import css from "@/styles/global.css?inline";
+import { getSiteInfo } from "@/utils/site-info";
 
 export const favicon = createFavicon();
 
@@ -37,6 +38,7 @@ export const socialImage = createSocialImage({
 	source: cardSource,
 	fallbackFonts: [{ name: "Twemoji", url: emojiFont }],
 	icon: favicon.icon,
+	logo: mediaImage(async () => (await getSiteInfo()).info.logo),
 });
 ```
 
@@ -65,7 +67,8 @@ const iconLinks = await favicon.links()
 
 - **Text.** The page decides what its image says (`title`, an optional `badge`) and the layout asks for its URL. Nothing is looked up again when the image is drawn.
 - **Signature.** The URL carries an HMAC of the text and the version, with a key derived (HKDF) from the first key in `EMDASH_ENCRYPTION_KEY`. Only the site's own pages can make a URL, so nobody can draw their own text under the site's name or make the Worker render arbitrary images. Without the key `url()` returns `null` and the page goes without an image. Rotating the key (EmDash prepends the new one) changes every image URL.
-- **Version.** `?v=` hashes the card's source, the stylesheet, the font files, the site name and the icon's version. Editing the card or the brand gives every image a new URL by itself, so an image is cached for a year at the edge and in browsers.
+- **Images.** The card gets `icon` and `logo` as the `src` of an image, or `null` when the site has none, and decides whether and where to draw them. `icon` is a square mark, usually `favicon.icon`; `logo` is any image the site keeps in an image field, through `mediaImage()`, whose loader should be a read EmDash caches for the request, since it runs for every page. Takumi draws PNG, JPEG, WebP and SVG; give the `<img>` only a height and it keeps the image's proportions. An image Takumi cannot decode is logged and the card is drawn without its images.
+- **Version.** `?v=` hashes the card's source, the stylesheet, the font files, the site name and the versions of the icon and the logo (their media IDs). Editing the card or the brand gives every image a new URL by itself, so an image is cached for a year at the edge and in browsers.
 - **Fonts.** Every family of the Astro Fonts API (`fonts` in `astro.config.mjs`) is registered under its CSS variable's name, and the stylesheet given to Takumi points each variable at it. The card's font utilities resolve exactly as on the site's pages, and a font changed in the config reaches the images without touching them. `fallbackFonts` cover characters the site's fonts lack (emoji, symbols); Takumi loads them only for a text that needs them.
 - **Title.** The kit measures the site's title component in `title.box` and draws it at the largest size in `title.sizes` (default 48 to 96 px) that fits within `title.maxLines` (default 4); the longest word caps the size so it never breaks, unless it does not fit even at the smallest. The card renders the same component at that size.
 - **Development.** In `astro dev` the assets binding does not serve the Fonts API files Vite generates, so the image route answers 500 there. The built Worker (preview, e2e, production) serves it.
