@@ -79,7 +79,9 @@ beforeEach(() => {
 describe("url", () => {
 	it("signs the params whatever their order, trimmed and without the empty ones", async () => {
 		const path = await signed({ title: "Kontakt", badge: "Článek" });
-		expect(await image.url({ badge: " Článek ", category: "", title: "Kontakt" })).toBe(path);
+		expect(
+			await image.url({ badge: " Článek ", category: "", tag: undefined, title: "Kontakt" }),
+		).toBe(path);
 		const query = new URL(path, "https://site.test").searchParams;
 		expect([...query.keys()]).toEqual(["badge", "title", "v", "s"]);
 	});

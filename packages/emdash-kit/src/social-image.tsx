@@ -30,6 +30,9 @@ export type { Media } from "./internal/media.js";
  */
 export type SocialImageParams = Readonly<Record<string, string>>;
 
+/** The params a page gives `url()`; a param without a value is left out. */
+export type SocialImageInput = Readonly<Record<string, string | null | undefined>>;
+
 /** How `fit` sizes a text. */
 export interface FitOptions {
 	readonly text: string;
@@ -93,7 +96,7 @@ export interface SocialImage {
 	 * `EMDASH_ENCRYPTION_KEY`. Only this server can make one, so nobody can render their own text
 	 * under the site's name.
 	 */
-	readonly url: (params: SocialImageParams) => Promise<string | null>;
+	readonly url: (params: SocialImageInput) => Promise<string | null>;
 	readonly width: number;
 	readonly height: number;
 }
@@ -202,9 +205,9 @@ class Design extends Context.Service<Design, { readonly hash: string }>()(
 const RESERVED = new Set(["v", "s"]);
 
 /** The params as the signature covers them: trimmed, the empty ones left out, sorted by key. */
-const canonical = (params: SocialImageParams): ReadonlyArray<readonly [string, string]> =>
+const canonical = (params: SocialImageInput): ReadonlyArray<readonly [string, string]> =>
 	Object.entries(params)
-		.map(([key, value]) => [key, value.trim()] as const)
+		.map(([key, value]) => [key, value?.trim() ?? ""] as const)
 		.filter(([, value]) => value !== "")
 		.toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
@@ -358,7 +361,7 @@ export function socialImage(options: SocialImageOptions): SocialImage {
 		return Option.some(new Uint8Array(png));
 	});
 
-	const url = Effect.fn("SocialImage.url")(function* (params: SocialImageParams) {
+	const url = Effect.fn("SocialImage.url")(function* (params: SocialImageInput) {
 		const reserved = Object.keys(params).filter((key) => RESERVED.has(key));
 		if (reserved.length > 0) {
 			return yield* Effect.die(new Error(`social image params cannot use ${reserved.join(", ")}`));
