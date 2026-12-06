@@ -5,6 +5,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { render } from "takumi-js";
 
 import { astroRuntime } from "./internal/astro.js";
+import { storageKey } from "./internal/media.js";
 import {
 	IMMUTABLE,
 	MediaStorage,
@@ -77,13 +78,12 @@ interface Source {
 }
 
 /**
- * The favicon from Settings > General. Its storage key is the last segment of its URL, which holds
- * for EmDash's own media route and for a public bucket URL. The media ID is its version: a new
- * upload is a new ID, while "Replace" keeps it and shows within the day the unversioned URLs keep.
+ * The favicon from Settings > General. The media ID is its version: a new upload is a new ID, while
+ * "Replace" keeps it and shows within the day the unversioned URLs keep.
  */
 const sourceOf = (settings: SiteSettings): Option.Option<Source> => {
 	const setting = settings.favicon;
-	const key = setting?.url?.split("?")[0]?.split("/").pop();
+	const key = storageKey(setting);
 	return setting?.mediaId && key
 		? Option.some({ key, version: setting.mediaId, width: setting.width, height: setting.height })
 		: Option.none();

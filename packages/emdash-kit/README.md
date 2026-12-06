@@ -5,7 +5,7 @@ Server pieces for [EmDash](https://emdashcms.com) sites on Astro and Cloudflare 
 - `@numoteq/emdash-kit/social-image`: the image a share of a page shows, drawn by [Takumi](https://takumi.kane.tw) from the site's own card component, stylesheet and fonts, behind a signed URL.
 - `@numoteq/emdash-kit/favicon`: every icon a site needs, drawn from the favicon in the admin (Settings > General).
 
-The design stays with the site: the card is the site's own JSX with its own classes and data, built in the site's own route.
+The design stays with the site: the card is the site's own JSX with its own classes and the data it reads itself.
 
 ## Install
 
@@ -13,7 +13,7 @@ The design stays with the site: the card is the site's own JSX with its own clas
 pnpm add -E @numoteq/emdash-kit
 ```
 
-Peers: `astro`, `emdash`, `effect` (4.1), `takumi-js` and `react`. The site's Worker needs the `ASSETS` binding (the Cloudflare adapter adds it) and `EMDASH_ENCRYPTION_KEY`, which EmDash requires anyway.
+Peers: `astro`, `emdash`, `effect` (4.1), `takumi-js` and `react`. The site's Worker needs the `ASSETS` binding (the Cloudflare adapter adds it), `EMDASH_ENCRYPTION_KEY`, which EmDash requires anyway, and for the social image the version metadata binding `CF_VERSION_METADATA` (`bindings.versionMetadata()` in `cloudflare.config.ts`, `version_metadata` in a Wrangler file) in every mode, local ones included.
 
 ## Configure
 
@@ -26,52 +26,44 @@ import { favicon as createFavicon } from "@numoteq/emdash-kit/favicon";
 export const favicon = createFavicon();
 ```
 
+The card is the site's own module: its params, the component and `card`, which reads what it shows besides the params and returns its JSX. Everything on it is the site's design:
+
+```tsx
+// src/components/ui/social-image/card.tsx
+import type { CardContext } from "@numoteq/emdash-kit/social-image";
+
+/** What differs from page to page. */
+export interface CardParams {
+	title: string;
+	badge?: string;
+}
+
+export async function card({ params, fit, media }: CardContext<CardParams>) {
+	const [settings, { info }] = await Promise.all([getSiteSettings(), getSiteInfo()]);
+	const [titleSize, logo] = await Promise.all([
+		fit({
+			text: params.title,
+			draw: (text, size) => <CardTitle text={text} size={size} />,
+			box: TITLE_BOX,
+			maxLines: TITLE_MAX_LINES,
+		}),
+		media(info.logo),
+	]);
+	return <Card {...params} titleSize={titleSize} siteName={settings.title ?? ""} logo={logo} />;
+}
+```
+
 ```ts
 // src/utils/social-image.ts
 import emojiFont from "@sableclient/twemoji-font/files/twemoji.woff2?url";
 import { socialImage as createSocialImage } from "@numoteq/emdash-kit/social-image";
-import { getSiteSettings } from "emdash";
-import cardSource from "@/components/ui/social-image/card.tsx?raw";
+import type { CardParams } from "@/components/ui/social-image/card";
 import css from "@/styles/global.css?inline";
-import { getSiteInfo } from "@/utils/site-info";
 
-export const socialImage = createSocialImage({
+export const socialImage = createSocialImage<CardParams>({
 	css,
-	source: cardSource,
 	fallbackFonts: [{ name: "Twemoji", url: emojiFont }],
-	// What the card draws besides its params: a change gives every image a new URL.
-	version: async () => {
-		const [settings, { info }] = await Promise.all([getSiteSettings(), getSiteInfo()]);
-		// A cached entry may carry its date as a string; either way it reads the same.
-		const updated = info.updatedAt ? new Date(info.updatedAt).toISOString() : "";
-		return [settings.title, settings.favicon?.mediaId, updated].join("\0");
-	},
 });
-```
-
-The card is the site's own module, the one `source` hashes. Next to the component it exports the builder, which reads what the card shows and returns its JSX; everything on it is the site's design:
-
-```tsx
-// src/components/ui/social-image/card.tsx
-export const card: CardBuilder = async ({ params, fit, media }) => {
-	const [settings, { info }] = await Promise.all([getSiteSettings(), getSiteInfo()]);
-	const titleSize = await fit({
-		text: params.title ?? "",
-		draw: (text, size) => <CardTitle text={text} size={size} />,
-		box: TITLE_BOX,
-		lineHeight: TITLE_LINE_HEIGHT,
-		maxLines: TITLE_MAX_LINES,
-	});
-	return (
-		<Card
-			title={params.title ?? ""}
-			badge={params.badge}
-			titleSize={titleSize}
-			siteName={settings.title ?? ""}
-			logo={await media(info.logo)}
-		/>
-	);
-};
 ```
 
 The routes are one line each, visible in `src/pages/` (Astro takes endpoints only as `.ts` or `.js`):
@@ -99,13 +91,13 @@ const iconLinks = await favicon.links()
 
 The kit owns what must be the same everywhere: signing, versioning, fonts, measuring text, reading media, drawing and caching. It does not know what a card shows.
 
-- **Params.** A page gives `url()` any strings its card draws (a title, a badge, a category). They are trimmed, and the empty ones and those without a value (`undefined`, `null`) are left out; with none left there is no URL. The route gets them back as `params`. `v` and `s` are the URL's own keys.
-- **Signature.** The URL carries an HMAC of the params and the version, with a key derived (HKDF) from the first key in `EMDASH_ENCRYPTION_KEY`. Only the site's own pages can make a URL, so nobody can draw their own text under the site's name or make the Worker render arbitrary images. A URL with any param changed, added or repeated answers 404 before the card is built. Without the key `url()` returns `null` and the page goes without an image. Rotating the key (EmDash prepends the new one) changes every image URL.
-- **Version.** `?v=` hashes the card's source, the stylesheet, the font files and what the site's `version` returns. Editing the card, or what `version` covers, gives every image a new URL by itself, so an image is cached for a year at the edge and in browsers. A URL of an earlier version redirects to the current one, so older shares keep their image.
-- **Card.** The route's builder returns the card's JSX, or `null` for params the site has no card for (404). It runs only for a signed URL of the current version that the edge cache does not hold.
+- **Params.** What differs from page to page goes into the URL: the card's `CardParams`, an interface of strings with optional keys for what not every page has. `createSocialImage<CardParams>` types `url()` and `route()` by it, so a page passing a key the card lacks, or a card for other params, fails the type check. An optional param may be `null` or `undefined` and is then left out. `v` and `s` are the URL's own keys.
+- **Signature.** The URL carries an HMAC of the params and the version, with a key derived (HKDF) from the first key in `EMDASH_ENCRYPTION_KEY`. Only the site's own pages can make a URL, so nobody can draw their own text under the site's name or make the Worker render arbitrary images. A URL with any param changed, added, left out or repeated answers 404 before the card is built. Without the key `url()` returns `null` and the page goes without an image. Rotating the key (EmDash prepends the new one) changes every image URL.
+- **Freshness.** `?v=` is the ID of the deployed Worker version, so a deploy, which is the only way the card's code, styles or fonts change, gives every image a new URL at once. What the card reads itself, such as the site name or a logo, shows in new shares within a day: the image is cached for a day at the edge and in browsers. A URL of an earlier deploy is drawn by the current one. So the rule is simple: what differs from page to page is a param, the rest the card reads itself, and nothing has to be listed anywhere else. The networks that share a page keep its image for days of their own anyway.
+- **Card.** `card` returns the card's JSX, or `null` for params the site has no card for (404). It runs only for a signed URL that the edge cache does not hold, never for a page.
 - **Fonts.** Every family of the Astro Fonts API (`fonts` in `astro.config.mjs`) is registered under its CSS variable's name, and the stylesheet given to Takumi points each variable at it. The card's font utilities resolve exactly as on the site's pages, and a font changed in the config reaches the images without touching them. `fallbackFonts` cover characters the site's fonts lack (emoji, symbols); Takumi loads them only for a text that needs them.
-- **`fit`.** Titles differ in length, so the size a title fits at is measured with the site's fonts: `fit` returns the largest size in `sizes` (default 48 to 96 px) at which `draw` fits `box` within `maxLines` (default 4). The longest word caps the size so it never breaks, unless it does not fit even at the smallest. The card should clamp the text to `maxLines` itself.
-- **`media`.** An image field's value or a media setting such as `settings.favicon` becomes the `src` of an `<img>` in the card, read from EmDash's storage only when the card is drawn; `null` without a stored file. Takumi draws PNG, JPEG, WebP and SVG; give the `<img>` only a height and it keeps the image's proportions. An image Takumi cannot decode is logged and the card is built again without media; storage that does not answer fails the image with 500, which is not cached.
+- **`fit`.** Titles differ in length, so the size a title fits at is measured with the site's fonts: `fit` returns the largest size in `sizes` (default 48 to 96 px) at which `draw` fits `box` within `maxLines` (default 4). The line height is measured too, so `draw` should give it relative to the size. The longest word caps the size so it never breaks, unless it does not fit even at the smallest. The card should clamp the text to `maxLines` itself.
+- **`media`.** An image field's value or a media setting such as `settings.favicon` becomes the `src` of an `<img>` in the card, read from EmDash's storage only when the card is drawn; `null` without a stored file. Takumi draws PNG, JPEG, WebP and SVG (EmDash itself takes no SVG upload); give the `<img>` only a height and it keeps the image's proportions. An image Takumi cannot decode is logged and the card is built again without media; storage that does not answer fails the image with 500, which is not cached.
 - **Development.** In `astro dev` the assets binding does not serve the Fonts API files Vite generates, so the image route answers 500 there. The built Worker (preview, e2e, production) serves it.
 
 ## Favicon

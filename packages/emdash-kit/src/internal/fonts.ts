@@ -24,8 +24,6 @@ export class Fonts extends Context.Service<
 		readonly faces: Effect.Effect<ReadonlyArray<FontDetails>, AssetUnavailable>;
 		/** `:root` declarations of the Fonts API variables, to put before the site's CSS. */
 		readonly variables: string;
-		/** The files behind every face, so a font change makes a new image version. */
-		readonly fingerprint: string;
 		readonly fallback: (characters: string[]) => FontLoader[] | undefined;
 	}
 >()("@numoteq/emdash-kit/fonts") {
@@ -70,7 +68,6 @@ export class Fonts extends Context.Service<
 				return {
 					faces,
 					variables: `:root { ${families.map(({ variable, name }) => `${variable}: "${name}";`).join(" ")} }`,
-					fingerprint: files.map(({ url }) => url).join("\n"),
 					fallback: () =>
 						fallbacks.length === 0
 							? undefined

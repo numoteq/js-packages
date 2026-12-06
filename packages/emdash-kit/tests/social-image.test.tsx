@@ -1,11 +1,14 @@
+import { env } from "cloudflare:workers";
 import type { MediaValue } from "emdash";
 import { render } from "takumi-js";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { type CardBuilder, socialImage } from "../src/social-image.js";
+import { type CardContext, socialImage } from "../src/social-image.js";
 
-let siteVersion = "1";
-const image = socialImage({ css: "", source: "card", version: async () => siteVersion });
+interface CardParams {
+	title: string;
+	badge?: string;
+}
 
 const files = new Map<string, Uint8Array>();
 let reads: string[] = [];
@@ -26,14 +29,15 @@ const locals = {
 const logo: MediaValue = { id: "logo-1", mimeType: "image/png", meta: { storageKey: "logo.png" } };
 let builds = 0;
 let sizes: number[] = [];
-const card: CardBuilder = async ({ params, fit, media }) => {
+let seen: CardParams[] = [];
+async function card({ params, fit, media }: CardContext<CardParams>) {
 	builds++;
+	seen.push(params);
 	if (params.title === "none") return null;
 	const size = await fit({
-		text: params.title ?? "",
+		text: params.title,
 		draw: (text, px) => <div style={{ fontSize: px, lineHeight: 1.1 }}>{text}</div>,
 		box: { width: 1000, height: 300 },
-		lineHeight: 1.1,
 		maxLines: 3,
 	});
 	sizes.push(size);
@@ -44,14 +48,19 @@ const card: CardBuilder = async ({ params, fit, media }) => {
 			<div style={{ fontSize: size }}>{params.title}</div>
 		</div>
 	);
-};
+}
+
+const image = socialImage<CardParams>({ css: "" });
 const GET = image.route(card);
 
-const get = (path: string) =>
-	GET({ request: new Request(`https://site.test${path}`), locals } as never) as Promise<Response>;
+const get = (path: string, handler = GET) =>
+	handler({
+		request: new Request(`https://site.test${path}`),
+		locals,
+	} as never) as Promise<Response>;
 
-const signed = async (params: Record<string, string>) => {
-	const path = await image.url(params);
+const signed = async (params: Parameters<typeof image.url>[0], from = image) => {
+	const path = await from.url(params);
 	if (!path) throw new Error("expected a URL");
 	return path;
 };
@@ -69,29 +78,49 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-	siteVersion = "1";
 	reads = [];
 	builds = 0;
 	sizes = [];
+	seen = [];
 	storageAnswers = true;
 });
 
 describe("url", () => {
-	it("signs the params whatever their order, trimmed and without the empty ones", async () => {
+	it("signs the params whatever their order and leaves out those without a value", async () => {
 		const path = await signed({ title: "Kontakt", badge: "Článek" });
-		expect(
-			await image.url({ badge: " Článek ", category: "", tag: undefined, title: "Kontakt" }),
-		).toBe(path);
+		expect(await image.url({ badge: "Článek", title: "Kontakt" })).toBe(path);
+		expect(await image.url({ title: "Kontakt", badge: null })).toBe(
+			await image.url({ title: "Kontakt" }),
+		);
 		const query = new URL(path, "https://site.test").searchParams;
 		expect([...query.keys()]).toEqual(["badge", "title", "v", "s"]);
+		expect(query.get("v")).toBe("version-1");
 	});
 
-	it("has no URL without a param", async () => {
-		expect(await image.url({ title: " " })).toBeNull();
+	it("takes the card's params only", async () => {
+		// The calls run; what this checks is that the type checker refuses them.
+		await expect(
+			// @ts-expect-error a key the card does not have
+			image.url({ title: "A", category: "B" }),
+		).resolves.toBeTypeOf("string");
+		await expect(
+			// @ts-expect-error the card's title is required
+			image.url({ badge: "B" }),
+		).resolves.toBeTypeOf("string");
+		await expect(
+			// @ts-expect-error a required param cannot be null
+			image.url({ title: null }),
+		).resolves.toBeTypeOf("string");
+		expect(
+			// @ts-expect-error a card for other params
+			image.route(async ({ params }: CardContext<{ heading: string }>) => (
+				<div>{params.heading}</div>
+			)),
+		).toBeTypeOf("function");
 	});
 
 	it("refuses the keys of the URL itself", async () => {
-		await expect(image.url({ title: "A", v: "x" })).rejects.toThrow("cannot use v");
+		await expect(image.url({ title: "A", v: "x" } as CardParams)).rejects.toThrow("cannot use v");
 	});
 
 	it("neither builds the card nor reads media", async () => {
@@ -99,17 +128,27 @@ describe("url", () => {
 		expect(builds).toBe(0);
 		expect(reads).toEqual([]);
 	});
+
+	it("has none without the version metadata binding", async () => {
+		const metadata = env.CF_VERSION_METADATA;
+		delete env.CF_VERSION_METADATA;
+		try {
+			expect(await socialImage<CardParams>({ css: "" }).url({ title: "A" })).toBeNull();
+		} finally {
+			env.CF_VERSION_METADATA = metadata;
+		}
+	});
 });
 
 describe("route", () => {
-	it("draws the site's card for a signed URL", async () => {
-		const response = await get(await signed({ title: "Kontakt" }));
+	it("draws the site's card for a signed URL, cached for a day", async () => {
+		const response = await get(await signed({ title: "Kontakt", badge: "Článek" }));
 		expect(response.status).toBe(200);
 		expect(response.headers.get("content-type")).toBe("image/png");
-		expect(response.headers.get("cache-control")).toContain("immutable");
+		expect(response.headers.get("cache-control")).toBe("public, max-age=86400");
 		const bytes = new Uint8Array(await response.arrayBuffer());
 		expect([...bytes.subarray(1, 4)]).toEqual([0x50, 0x4e, 0x47]);
-		expect(builds).toBe(1);
+		expect(seen).toEqual([{ title: "Kontakt", badge: "Článek" }]);
 		expect(reads).toEqual(["logo.png"]);
 	});
 
@@ -120,23 +159,34 @@ describe("route", () => {
 		changed.searchParams.set("title", "Jiný text");
 		const added = new URL(url);
 		added.searchParams.set("badge", "Článek");
-		const repeated = `${path}&title=Kontakt`;
+		const emptyAdded = new URL(url);
+		emptyAdded.searchParams.set("badge", "");
 		const unsigned = new URL(url);
 		unsigned.searchParams.delete("s");
-		const targets = [changed, added, unsigned].map((u) => `${u.pathname}${u.search}`);
-		const responses = await Promise.all([...targets, repeated].map(get));
-		expect(responses.map((response) => response.status)).toEqual([404, 404, 404, 404]);
+		const otherVersion = new URL(url);
+		otherVersion.searchParams.set("v", "version-0");
+		const targets = [changed, added, emptyAdded, unsigned, otherVersion].map(
+			(u) => `${u.pathname}${u.search}`,
+		);
+		const responses = await Promise.all([...targets, `${path}&title=Kontakt`].map((t) => get(t)));
+		expect(responses.map((response) => response.status)).toEqual([404, 404, 404, 404, 404, 404]);
 		expect(builds).toBe(0);
 		expect(reads).toEqual([]);
 	});
 
-	it("leads a URL of an earlier version to the current image", async () => {
+	it("draws a URL of an earlier deploy with the current one", async () => {
 		const old = await signed({ title: "Kontakt" });
-		siteVersion = "2";
-		const response = await get(old);
-		expect(response.status).toBe(302);
-		expect(response.headers.get("location")).toBe(await signed({ title: "Kontakt" }));
-		expect(builds).toBe(0);
+		const metadata = env.CF_VERSION_METADATA;
+		env.CF_VERSION_METADATA = { id: "version-2" };
+		try {
+			const next = socialImage<CardParams>({ css: "" });
+			const current = await signed({ title: "Kontakt" }, next);
+			expect(new URL(current, "https://site.test").searchParams.get("v")).toBe("version-2");
+			const response = await get(old, next.route(card));
+			expect(response.status).toBe(200);
+		} finally {
+			env.CF_VERSION_METADATA = metadata;
+		}
 	});
 
 	it("answers 404 when the site has no card for the params", async () => {
@@ -159,7 +209,7 @@ describe("route", () => {
 		expect((await get(await signed({ title: "Kontakt" }))).status).toBe(500);
 	});
 
-	it("fits a short title larger than a long one, within the sizes", async () => {
+	it("fits a short title larger than a long one, within the sizes and lines", async () => {
 		await get(await signed({ title: "Kontakt" }));
 		await get(
 			await signed({
