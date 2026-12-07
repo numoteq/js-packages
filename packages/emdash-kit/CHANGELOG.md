@@ -1,5 +1,11 @@
 # @numoteq/emdash-kit
 
+## 0.4.1
+
+### Patch Changes
+
+- d8c215b: The icons' `?v=` carries how the kit draws them, `appleTouchBackground` included, next to the favicon's media ID, so another background or a new drawing reaches past the year-long caches. Every icon URL changes once with this release.
+
 ## 0.4.0
 
 ### Minor Changes
