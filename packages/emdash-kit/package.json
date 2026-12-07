@@ -54,13 +54,13 @@
 	"devDependencies": {
 		"@types/react": "19.3.3",
 		"astro": "7.4.13",
-		"effect": "4.1.5",
+		"effect": "4.1.7",
 		"emdash": "1.6.0",
 		"react": "19.3.1",
 		"takumi-js": "2.22.1",
 		"tsdown": "0.23.7",
 		"typescript": "6.0.3",
-		"vitest": "5.1.1"
+		"vitest": "5.1.2"
 	},
 	"peerDependencies": {
 		"astro": ">=7.4.7",
