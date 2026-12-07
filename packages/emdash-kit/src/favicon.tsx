@@ -19,7 +19,11 @@ import {
 export interface FaviconOptions {
 	/** Where the site serves `icons/[file].ts`; default `/icons`. */
 	readonly path?: string;
-	/** Behind the iOS icon, which turns transparency black; default white. */
+	/**
+	 * The colour the iOS icon's transparent pixels are filled with, since iOS would show them black;
+	 * default white. A favicon drawn as a rounded tile on transparency needs the tile's colour here,
+	 * or the corners iOS rounds again show it.
+	 */
 	readonly appleTouchBackground?: string;
 }
 
@@ -62,6 +66,9 @@ const FILES: Record<string, IconSpec> = {
 	"icon-512.png": { size: 512, format: "png" },
 };
 const ICO: IconSpec = { size: 48, format: "ico" };
+// Raise it when the kit draws the icons differently: their URLs are cached for a year, so only a new
+// URL shows a new drawing.
+const DRAWING = 1;
 // The upload the derived icons are drawn from; smaller ones blur.
 const MIN_SOURCE = 512;
 
@@ -72,25 +79,32 @@ type SiteSettings = Awaited<ReturnType<typeof getSiteSettings>>;
 
 interface Source {
 	readonly key: string;
-	readonly version: string;
+	readonly mediaId: string;
 	readonly width: number | undefined;
 	readonly height: number | undefined;
 }
 
 /**
- * The favicon from Settings > General. The media ID is its version: a new upload is a new ID, while
- * "Replace" keeps it and shows within the day the unversioned URLs keep.
+ * The favicon from Settings > General. A new upload is a new media ID, while "Replace" keeps it and
+ * shows within the day the unversioned URLs keep.
  */
 const sourceOf = (settings: SiteSettings): Option.Option<Source> => {
 	const setting = settings.favicon;
 	const key = storageKey(setting);
 	return setting?.mediaId && key
-		? Option.some({ key, version: setting.mediaId, width: setting.width, height: setting.height })
+		? Option.some({ key, mediaId: setting.mediaId, width: setting.width, height: setting.height })
 		: Option.none();
 };
 
 // EmDash caches the settings for the request.
 const source = Effect.promise(() => getSiteSettings()).pipe(Effect.map(sourceOf));
+
+/** FNV-1a, to keep what the icons are drawn with short in their URLs. */
+const shortHash = (text: string) => {
+	let hash = 0x811c9dc5;
+	for (const char of new TextEncoder().encode(text)) hash = Math.imul(hash ^ char, 0x01000193);
+	return (hash >>> 0).toString(36);
+};
 
 const bytesOf = (found: Source) =>
 	Effect.flatMap(MediaStorage, (storage) => storage.read(found.key));
@@ -98,6 +112,9 @@ const bytesOf = (found: Source) =>
 export function favicon(options: FaviconOptions = {}): Favicon {
 	const path = options.path ?? "/icons";
 	const background = options.appleTouchBackground ?? "#ffffff";
+	// The icons' version: the upload and how this kit and site draw it.
+	const drawing = shortHash(`${DRAWING} ${background}`);
+	const versionOf = (found: Source) => `${found.mediaId}.${drawing}`;
 	const runtime = astroRuntime(Layer.empty);
 
 	const draw = Effect.fn("Favicon.draw")(function* (spec: IconSpec) {
@@ -129,7 +146,7 @@ export function favicon(options: FaviconOptions = {}): Favicon {
 				? render(icon, { width: size, height: size, format, images })
 				: render(icon, { width: size, height: size, format, images }),
 		);
-		return { image: new Uint8Array(image), version: found.value.version };
+		return { image: new Uint8Array(image), version: versionOf(found.value) };
 	});
 
 	const serve = (spec: IconSpec) =>
@@ -175,14 +192,17 @@ export function favicon(options: FaviconOptions = {}): Favicon {
 					Effect.map(
 						Option.match({
 							onNone: (): ReadonlyArray<IconLink> => [],
-							onSome: ({ version }) => [
+							onSome: (found) => [
 								{
 									rel: "icon",
 									type: "image/png",
 									sizes: "32x32",
-									href: href("icon-32.png", version),
+									href: href("icon-32.png", versionOf(found)),
 								},
-								{ rel: "apple-touch-icon", href: href("apple-touch-icon.png", version) },
+								{
+									rel: "apple-touch-icon",
+									href: href("apple-touch-icon.png", versionOf(found)),
+								},
 							],
 						}),
 					),
@@ -194,9 +214,9 @@ export function favicon(options: FaviconOptions = {}): Favicon {
 					Effect.map(
 						Option.match({
 							onNone: (): ReadonlyArray<ManifestIcon> => [],
-							onSome: ({ version }) =>
+							onSome: (found) =>
 								[192, 512].map((size) => ({
-									src: href(`icon-${size}.png`, version),
+									src: href(`icon-${size}.png`, versionOf(found)),
 									sizes: `${size}x${size}`,
 									type: "image/png",
 								})),

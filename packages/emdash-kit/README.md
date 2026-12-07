@@ -111,7 +111,9 @@ The admin's favicon is the only source; there is no fallback icon in code. Uploa
 | `/icons/icon-192.png`, `/icons/icon-512.png` | for the web app manifest (`favicon.manifestIcons()`) |
 | `/favicon.ico` | 48 px, for tools that ask for it without reading the page |
 
-The links and manifest icons carry `?v=` with the favicon's media ID and are cached for a year. `/favicon.ico` and a URL without the current version are cached for a day. Uploading a new favicon changes the media ID, so it shows at once; "Replace" in the media library keeps the ID and shows within a day. Without a favicon in the admin the links are empty and the routes answer 404.
+iOS shows a transparent pixel of its icon black, so the kit fills them with `appleTouchBackground`. A favicon drawn as a rounded tile on transparency needs the tile's colour there, `createFavicon({ appleTouchBackground: "#2e6848" })`; with the default the corners iOS rounds again are white. The other icons keep their transparency.
+
+The links and manifest icons carry `?v=` with the favicon's media ID and how the kit draws it, `appleTouchBackground` included, and are cached for a year. `/favicon.ico` and a URL without the current version are cached for a day. Uploading a new favicon changes the media ID, so it shows at once; "Replace" in the media library keeps the ID and shows within a day. Without a favicon in the admin the links are empty and the routes answer 404.
 
 `EmDashHead` still links the uploaded original as `<link rel="icon">`; EmDash has no option to leave it out.
 
