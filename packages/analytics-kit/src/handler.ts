@@ -1,13 +1,26 @@
 import { Context, Duration, Effect, Layer, Option, Schedule, Schema } from "effect";
 
-import { decodeToken } from "./codec.js";
+import { decodeToken, encodeToken } from "./codec.js";
 import { ProxyConfig } from "./config.js";
 import { consentOfHit, expireUnconsentedCookies } from "./cookies.js";
-import { encodedPrefix, loaderPath, SGTM_PREFIX, sgtmPathOf } from "./paths.js";
+import {
+	encodedPrefix,
+	EXTERNAL_PREFIX,
+	externalUrlOf,
+	GATEWAY_PREFIX,
+	GOOGLE_HOSTS,
+	gatewayHost,
+	gatewayPathOf,
+	loaderPath,
+	SGTM_PREFIX,
+	sgtmPathOf,
+} from "./paths.js";
 import {
 	concatBytes,
 	isJavaScript,
 	rebuildResponse,
+	gatewayHeaders,
+	geoOf,
 	rewriteGtmHosts,
 	upstreamHeaders,
 } from "./rewrite.js";
@@ -53,6 +66,30 @@ export class Sgtm extends Context.Service<Sgtm, { readonly client: Option.Option
 	}
 }
 
+/**
+ * Google over HTTPS: the tag gateway for advertisers (`https://<gtm-id>.fps.goog`), which serves
+ * the container in gateway mode and takes the requests built under the gateway prefix, and the
+ * Google measurement hosts the gateway does not route.
+ */
+export class Gateway extends Context.Service<
+	Gateway,
+	{
+		readonly fetch: (
+			host: string,
+			path: string,
+			init: RequestInit,
+		) => Effect.Effect<Response, UpstreamUnavailable>;
+	}
+>()("@numoteq/analytics-kit-kit/gateway") {
+	static readonly live: Layer.Layer<Gateway> = Layer.succeed(Gateway, {
+		fetch: (host, path, init) =>
+			Effect.tryPromise({
+				try: (signal) => fetch(`https://${host}${path}`, { ...init, signal }),
+				catch: (cause) => new UpstreamUnavailable({ reason: "gateway fetch failed", cause }),
+			}),
+	});
+}
+
 /** Shared cache for the assembled loader. */
 export class ResponseCache extends Context.Service<
 	ResponseCache,
@@ -84,11 +121,44 @@ export type Route = "loader" | "encoded" | "denied";
 export function routeOf(url: URL): Route | null {
 	if (url.pathname === loaderPath(url.host)) return "loader";
 	if (url.pathname.startsWith(encodedPrefix(url.host))) return "encoded";
-	if (url.pathname === SGTM_PREFIX || url.pathname.startsWith(`${SGTM_PREFIX}/`)) return "denied";
+	for (const prefix of [SGTM_PREFIX, GATEWAY_PREFIX, EXTERNAL_PREFIX]) {
+		if (url.pathname === prefix || url.pathname.startsWith(`${prefix}/`)) return "denied";
+	}
 	return null;
 }
 
 const empty = (status: number) => new Response(null, { status });
+
+/** Longest first, so a host is never rewritten inside a longer one that contains it. */
+const GOOGLE_HOST_NAMES = Object.keys(GOOGLE_HOSTS).toSorted((a, b) => b.length - a.length);
+
+/**
+ * A Google host's answer as the browser may see it on the site: its cookies belong to Google's
+ * domains and are dropped, and a redirect to another allowed Google URL stays first-party, encoded
+ * like every other request.
+ */
+function externalAnswer(answer: Response, site: URL): Response {
+	const headers = new Headers(answer.headers);
+	headers.delete("set-cookie");
+	const location = answer.headers.get("location");
+	if (location !== null) {
+		try {
+			const next = new URL(location, "https://invalid.invalid");
+			const target = `${EXTERNAL_PREFIX}/${next.host}${next.pathname}${next.search}`;
+			if (externalUrlOf(target) !== null) {
+				const token = encodeToken(target, crypto.getRandomValues(new Uint8Array(4)));
+				headers.set("location", `${site.origin}${encodedPrefix(site.host)}${token}`);
+			}
+		} catch {
+			// An unparsable location passes as it is.
+		}
+	}
+	return new Response(answer.body, {
+		status: answer.status,
+		statusText: answer.statusText,
+		headers,
+	});
+}
 
 /** Without sGTM the loader is an empty script, so pages load quietly. */
 const emptyLoader = () =>
@@ -120,11 +190,11 @@ const rewriteScript = (
 	readBody(response).pipe(
 		Effect.map((bytes) => {
 			const url = new URL(request.url);
-			const body = rewriteGtmHosts(bytes, {
-				origin: url.origin,
-				host: url.host,
-				prefix: SGTM_PREFIX,
-			});
+			const body = rewriteGtmHosts(
+				bytes,
+				{ origin: url.origin, host: url.host, prefix: GATEWAY_PREFIX },
+				{ prefix: EXTERNAL_PREFIX, hosts: GOOGLE_HOST_NAMES },
+			);
 			if (options.shim === undefined) return rebuildResponse(response, body);
 			return rebuildResponse(response, concatBytes([encoder.encode(options.shim), body]), {
 				"content-type": "application/javascript; charset=utf-8",
@@ -137,8 +207,9 @@ const rewriteScript = (
 	);
 
 /**
- * gtm.js with the shim in front. Retried, because loading it twice is harmless; cached unless the
- * request is a server-side preview or sGTM sets cookies on it.
+ * gtm.js from the gateway, with the shim in front. Retried, because loading it twice is harmless;
+ * cached per country and region, which the gateway writes into the container, unless the request
+ * is a server-side preview or the gateway sets cookies on it.
  */
 const serveLoader = Effect.fn("analytics.loader")(function* (
 	request: Request,
@@ -146,12 +217,18 @@ const serveLoader = Effect.fn("analytics.loader")(function* (
 ) {
 	const { gtmId } = yield* ProxyConfig;
 	const cache = yield* ResponseCache;
+	const gateway = yield* Gateway;
 
+	// Without sGTM nothing would receive the container's hits, so the loader stays empty.
 	const upstream = Option.getOrUndefined((yield* Sgtm).client);
 	if (gtmId === undefined || upstream === undefined) return emptyLoader();
 
 	const url = new URL(request.url);
-	const key = new URL(url.pathname, url).href;
+	const geo = geoOf(request);
+	const key = new URL(
+		`${url.pathname}?geo=${encodeURIComponent(`${geo.country ?? ""}-${geo.region ?? ""}`)}`,
+		url,
+	).href;
 	const cacheable = !request.headers.has("x-gtm-server-preview");
 
 	if (cacheable) {
@@ -163,9 +240,9 @@ const serveLoader = Effect.fn("analytics.loader")(function* (
 	}
 
 	const loader = yield* Effect.gen(function* () {
-		const answer = yield* upstream
-			.fetch(`/gtm.js?id=${encodeURIComponent(gtmId)}`, {
-				headers: upstreamHeaders(request, clientIp),
+		const answer = yield* gateway
+			.fetch(gatewayHost(gtmId), `${GATEWAY_PREFIX}/gtm.js?id=${encodeURIComponent(gtmId)}`, {
+				headers: gatewayHeaders(request, clientIp),
 				redirect: "manual",
 			})
 			.pipe(
@@ -201,11 +278,17 @@ const forwardEncoded = Effect.fn("analytics.forward")(function* (
 	const target = decodeToken(url.pathname.slice(encodedPrefix(url.host).length));
 	if (target === null) return yield* new InvalidToken();
 
-	const path = sgtmPathOf(target);
-	if (path === null) return yield* new InvalidToken();
+	const sgtmPath = sgtmPathOf(target);
+	const gatewayPath = sgtmPath === null ? gatewayPathOf(target) : null;
+	const externalUrl = sgtmPath === null && gatewayPath === null ? externalUrlOf(target) : null;
+	if (sgtmPath === null && gatewayPath === null && externalUrl === null) {
+		return yield* new InvalidToken();
+	}
 
+	const { gtmId } = yield* ProxyConfig;
+	const gateway = yield* Gateway;
 	const upstream = Option.getOrUndefined((yield* Sgtm).client);
-	if (upstream === undefined) return empty(404);
+	if (upstream === undefined || (gatewayPath !== null && gtmId === undefined)) return empty(404);
 
 	const hasBody = request.method !== "GET" && request.method !== "HEAD";
 	const body = hasBody
@@ -218,12 +301,30 @@ const forwardEncoded = Effect.fn("analytics.forward")(function* (
 	const consent = consentOfHit(target, body);
 
 	return yield* Effect.gen(function* () {
-		const answer = yield* upstream.fetch(path, {
-			method: request.method,
-			headers: upstreamHeaders(request, clientIp),
-			body: body ?? null,
-			redirect: "manual",
-		});
+		const init = { method: request.method, body: body ?? null, redirect: "manual" as const };
+		if (externalUrl !== null) {
+			// Google's own hosts get no cookies of the site; they never did before the proxy either.
+			const headers = gatewayHeaders(request, clientIp);
+			headers.delete("cookie");
+			const answer = yield* gateway.fetch(
+				externalUrl.host,
+				`${externalUrl.pathname}${externalUrl.search}`,
+				{ ...init, headers },
+			);
+			const response =
+				answer.ok && isJavaScript(answer) ? yield* rewriteScript(request, answer) : answer;
+			return externalAnswer(response, url);
+		}
+		const answer =
+			sgtmPath !== null
+				? yield* upstream.fetch(sgtmPath, {
+						...init,
+						headers: upstreamHeaders(request, clientIp),
+					})
+				: yield* gateway.fetch(gatewayHost(gtmId!), gatewayPath!, {
+						...init,
+						headers: gatewayHeaders(request, clientIp),
+					});
 		// Scripts the container loads itself, such as gtag.js, need their hosts rewritten too.
 		const response =
 			answer.ok && isJavaScript(answer) ? yield* rewriteScript(request, answer) : answer;
@@ -243,7 +344,7 @@ export const handle = (request: Request) => {
 	const routed: Effect.Effect<
 		Response,
 		UpstreamUnavailable | InvalidToken,
-		ProxyConfig | Sgtm | ResponseCache
+		ProxyConfig | Sgtm | Gateway | ResponseCache
 	> =
 		route === "loader"
 			? serveLoader(request, clientIp)

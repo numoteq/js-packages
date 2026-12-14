@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "@effect/vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest";
 
 import { createAnalytics, createProxyHandler } from "../src/index.js";
 import { encodedPrefix, loaderPath } from "../src/paths.js";
@@ -13,6 +13,20 @@ const sgtm = {
 	fetch: async (request: Request): Promise<Response> =>
 		new URL(request.url).pathname === "/gtm.js" ? script() : new Response(null, { status: 204 }),
 };
+
+/** The gateway is a public host; the tests answer it locally and record what was asked. */
+let gatewayCalls: string[] = [];
+beforeEach(() => {
+	gatewayCalls = [];
+	vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+		const url = new URL(input instanceof Request ? input.url : String(input));
+		gatewayCalls.push(`${url.host}${url.pathname}`);
+		return script();
+	});
+});
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
 
 describe("createProxyHandler", () => {
 	it("answers the loader and leaves other requests to the site", async () => {
@@ -44,16 +58,7 @@ describe("createProxyHandler", () => {
 	});
 
 	it("answers an aborted request with an empty response and no upstream call", async () => {
-		const calls: string[] = [];
-		const handler = createProxyHandler({
-			gtmId: GTM_ID,
-			sgtm: {
-				fetch: async (request) => {
-					calls.push(new URL(request.url).pathname);
-					return script();
-				},
-			},
-		});
+		const handler = createProxyHandler({ gtmId: GTM_ID, sgtm });
 		const controller = new AbortController();
 		controller.abort();
 
@@ -62,7 +67,7 @@ describe("createProxyHandler", () => {
 
 		expect(aborted!.status).toBe(204);
 		expect(alive!.status).toBe(200);
-		expect(calls).toEqual(["/gtm.js"]);
+		expect(gatewayCalls).toEqual(["gtm-ntq37t97.fps.goog/_gtg/gtm.js"]);
 	});
 });
 

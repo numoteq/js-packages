@@ -65,25 +65,72 @@ function replaceBytes(input: Uint8Array, from: Uint8Array, to: Uint8Array): Uint
 	return concatBytes(chunks);
 }
 
+/** A byte that may continue a hostname: a match followed by one is part of a longer host. */
+function continuesHost(byte: number | undefined): boolean {
+	if (byte === undefined) return false;
+	return (
+		(byte >= 0x30 && byte <= 0x39) ||
+		(byte >= 0x41 && byte <= 0x5a) ||
+		(byte >= 0x61 && byte <= 0x7a) ||
+		byte === 0x2d ||
+		byte === 0x2e
+	);
+}
+
+/** Like {@link replaceBytes}, for a host: `https://www.google.com.au` is not `https://www.google.com`. */
+function replaceHost(input: Uint8Array, from: Uint8Array, to: Uint8Array): Uint8Array {
+	const chunks: Uint8Array[] = [];
+	let cursor = 0;
+	for (let found = indexOfBytes(input, from, 0); found !== -1;) {
+		const end = found + from.length;
+		if (!continuesHost(input[end])) {
+			chunks.push(input.subarray(cursor, found), to);
+			cursor = end;
+		}
+		found = indexOfBytes(input, from, end);
+	}
+	if (cursor === 0) return input;
+	chunks.push(input.subarray(cursor));
+	return concatBytes(chunks);
+}
+
 /**
- * Points a served script at this site: `https://www.googletagmanager.com` becomes
- * `${origin}${prefix}` and the bare host in the container blob becomes `${host}${prefix}`. The
- * escaped `googletagmanager\.com` the container uses for its own hostname check stays untouched.
+ * Points a served script at this site. `https://www.googletagmanager.com` becomes
+ * `${origin}${prefix}` and the bare host in the container blob becomes `${host}${prefix}`, so
+ * dependencies and the gateway health check load first-party too. Every Google measurement host
+ * in `external.hosts` becomes `${origin}${external.prefix}/<google host>`, in both shapes the
+ * scripts write it: a full `https://<host>` URL, and the bare quoted host they prepend
+ * `https://` to. The escaped `googletagmanager\.com` the container uses for its own hostname
+ * check, and the hostname patterns, stay untouched.
  */
 export function rewriteGtmHosts(
 	source: Uint8Array,
 	site: { origin: string; host: string; prefix: string },
+	external?: { prefix: string; hosts: readonly string[] },
 ): Uint8Array {
-	const withOrigin = replaceBytes(
+	let output = replaceBytes(
 		source,
 		encoder.encode("https://www.googletagmanager.com"),
 		encoder.encode(`${site.origin}${site.prefix}`),
 	);
-	return replaceBytes(
-		withOrigin,
+	output = replaceBytes(
+		output,
 		encoder.encode("www.googletagmanager.com"),
 		encoder.encode(`${site.host}${site.prefix}`),
 	);
+	for (const google of external?.hosts ?? []) {
+		output = replaceHost(
+			output,
+			encoder.encode(`https://${google}`),
+			encoder.encode(`${site.origin}${external!.prefix}/${google}`),
+		);
+		output = replaceBytes(
+			output,
+			encoder.encode(`"${google}"`),
+			encoder.encode(`"${site.host}${external!.prefix}/${google}"`),
+		);
+	}
+	return output;
 }
 
 export function isJavaScript(response: Response): boolean {
@@ -142,6 +189,56 @@ export function upstreamHeaders(request: Request, clientIp: string | undefined):
 	if (clientIp) headers.set("x-forwarded-for", clientIp);
 	headers.set("x-forwarded-host", url.host);
 	headers.set("x-forwarded-proto", url.protocol.slice(0, -1));
+	return headers;
+}
+
+/** The visitor's location as Cloudflare resolved it; empty outside Workers. */
+export interface Geo {
+	readonly country?: string | undefined;
+	readonly region?: string | undefined;
+	readonly city?: string | undefined;
+	readonly latitude?: string | undefined;
+	readonly longitude?: string | undefined;
+}
+
+/** A non-empty string or a number as text, else `undefined`. */
+function text(value: unknown): string | undefined {
+	if (typeof value === "number") return String(value);
+	return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+/** `request.cf` on Workers, else Cloudflare's `cf-ipcountry` header, else nothing. */
+export function geoOf(request: Request): Geo {
+	const cf = (request as { cf?: Record<string, unknown> }).cf;
+	const country = text(cf?.["country"]) ?? request.headers.get("cf-ipcountry") ?? undefined;
+	return {
+		country: country === "XX" || country === "T1" ? undefined : country,
+		region: text(cf?.["regionCode"]),
+		city: text(cf?.["city"]),
+		latitude: text(cf?.["latitude"]),
+		longitude: text(cf?.["longitude"]),
+	};
+}
+
+/**
+ * Headers of a request forwarded to the Google tag gateway: the sGTM headers without Cloudflare's
+ * own and without the site's `host`, which the gateway answers with 404, plus the visitor's location the gateway documents (`X-Forwarded-Country`, `-Region`,
+ * `-Geolocation`), so Google resolves the visitor and not the Worker.
+ */
+export function gatewayHeaders(request: Request, clientIp: string | undefined): Headers {
+	const headers = new Headers();
+	for (const [name, value] of upstreamHeaders(request, clientIp)) {
+		if (name !== "host" && !name.startsWith("cf-")) headers.set(name, value);
+	}
+	const geo = geoOf(request);
+	if (geo.country) headers.set("x-forwarded-country", geo.country);
+	if (geo.region) headers.set("x-forwarded-region", geo.region);
+	if (geo.latitude && geo.longitude) {
+		headers.set(
+			"x-forwarded-geolocation",
+			`latlong=${geo.latitude},${geo.longitude};city=${geo.city ?? ""}`,
+		);
+	}
 	return headers;
 }
 

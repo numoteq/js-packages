@@ -2,9 +2,9 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Fiber, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
 
-import { encodeToken } from "../src/codec.js";
+import { decodeToken, encodeToken } from "../src/codec.js";
 import { type AnalyticsOptions, ProxyConfig, resolveOptions } from "../src/config.js";
-import { handle, ResponseCache, routeOf, Sgtm } from "../src/handler.js";
+import { Gateway, handle, ResponseCache, routeOf, Sgtm } from "../src/handler.js";
 import { encodedPrefix, loaderPath } from "../src/paths.js";
 
 const origin = "https://site.example";
@@ -16,6 +16,7 @@ const CONTAINER =
 	'var h="https://www.googletagmanager.com/gtag/js";var b={"21":"www.googletagmanager.com"};';
 
 interface Call {
+	readonly host: string;
 	readonly path: string;
 	readonly request: Request;
 }
@@ -26,7 +27,7 @@ function upstream(respond: (call: Call) => Response | "hang") {
 	const binding = {
 		fetch: (request: Request): Promise<Response> => {
 			const url = new URL(request.url);
-			const call = { path: `${url.pathname}${url.search}`, request };
+			const call = { host: url.host, path: `${url.pathname}${url.search}`, request };
 			calls.push(call);
 			const result = respond(call);
 			return result === "hang" ? new Promise<Response>(() => {}) : Promise.resolve(result);
@@ -36,6 +37,15 @@ function upstream(respond: (call: Call) => Response | "hang") {
 }
 
 type Fake = ReturnType<typeof upstream>;
+
+/** The gateway service answered by a fake, which sees the gateway host in the request URL. */
+const gatewayLayer = (fake: Fake | undefined) =>
+	Layer.succeed(Gateway, {
+		fetch: (host, path, init) =>
+			fake === undefined
+				? Effect.die("no gateway in this test")
+				: Effect.promise(() => fake.binding.fetch(new Request(`https://${host}${path}`, init))),
+	});
 
 function memoryCache() {
 	const entries = new Map<string, Response>();
@@ -52,6 +62,8 @@ const script = (body = CONTAINER, headers: Record<string, string> = {}) =>
 interface Setup {
 	readonly gtmId?: string | undefined;
 	readonly sgtm?: Fake;
+	/** Defaults to the sGTM fake, so one fake records the calls of both upstreams. */
+	readonly gateway?: Fake;
 	readonly cache?: ReturnType<typeof memoryCache>;
 }
 
@@ -65,7 +77,12 @@ const runWith = (request: Request, setup: Setup) => {
 	const cache = setup.cache ?? memoryCache();
 	return handle(request).pipe(
 		Effect.provide(
-			Layer.mergeAll(ProxyConfig.layer(resolved), Sgtm.layer(resolved.sgtm), cache.layer),
+			Layer.mergeAll(
+				ProxyConfig.layer(resolved),
+				Sgtm.layer(resolved.sgtm),
+				gatewayLayer(setup.gateway ?? setup.sgtm),
+				cache.layer,
+			),
 		),
 	);
 };
@@ -94,6 +111,8 @@ describe("routeOf", () => {
 			[`${encodedPath}x`, "encoded"],
 			["/_sgtm", "denied"],
 			["/_sgtm/g/collect", "denied"],
+			["/_gtg", "denied"],
+			["/_gtg/gs/ccm/collect", "denied"],
 			["/_op", null],
 			["/_op/track", null],
 			["/_op/op1.js", null],
@@ -111,32 +130,63 @@ describe("routeOf", () => {
 
 describe("handle", () => {
 	describe("loader", () => {
-		it.effect("serves gtm.js with the shim in front, the sGTM prefix and hosts rewritten", () =>
+		it.effect("serves gtm.js from the gateway with the shim in front and hosts rewritten", () =>
 			Effect.gen(function* () {
 				const fake = upstream(() => script());
 				const request = new Request(`${origin}${loader}?x=1`, {
-					headers: { "cf-connecting-ip": "203.0.113.9" },
+					headers: {
+						"cf-connecting-ip": "203.0.113.9",
+						"cf-ipcountry": "CZ",
+						host: "site.example",
+					},
 				});
 
 				const response = Option.getOrThrow(yield* run(request, fake));
 				const body = yield* Effect.promise(() => response.text());
 
-				expect(fake.calls.map((call) => call.path)).toEqual([`/gtm.js?id=${GTM_ID}`]);
-				expect(new Headers(fake.calls[0]!.request.headers).get("x-forwarded-for")).toBe(
-					"203.0.113.9",
-				);
+				const headers = new Headers(fake.calls[0]!.request.headers);
+				expect(fake.calls.map((call) => [call.host, call.path])).toEqual([
+					["gtm-ntq37t97.fps.goog", `/_gtg/gtm.js?id=${GTM_ID}`],
+				]);
+				expect(headers.get("x-forwarded-for")).toBe("203.0.113.9");
+				expect(headers.get("x-forwarded-country")).toBe("CZ");
+				expect(headers.get("cf-ipcountry")).toBeNull();
+				expect(headers.get("host")).toBeNull();
 				expect(body.startsWith("(function (window) {")).toBe(true);
 				expect(body).toContain(JSON.stringify(encodedPath));
-				expect(body).toContain(`var PREFIX = "/_sgtm/"`);
-				expect(body).toContain('var h="https://site.example/_sgtm/gtag/js"');
-				expect(body).toContain('"21":"site.example/_sgtm"');
+				expect(body).toContain(`var PREFIXES = ["/_sgtm/","/_gtg/","/_gext/"]`);
+				expect(body).toContain('var h="https://site.example/_gtg/gtag/js"');
+				expect(body).toContain('"21":"site.example/_gtg"');
 				expect(body).not.toContain("googletagmanager.com");
 				expect(response.headers.get("content-type")).toBe("application/javascript; charset=utf-8");
 				expect(response.headers.get("cache-control")).toBe("public, max-age=300");
 			}),
 		);
 
-		it.effect("is cached per path, except for server-side previews", () =>
+		it.effect("points Google measurement hosts in the container at the site", () =>
+			Effect.gen(function* () {
+				const fake = upstream(() =>
+					script(
+						'ok("www.google.com","/ccm/collect");ok("pagead2.googlesyndication.com","/ccm/collect","/gs");' +
+							'f("https://stats.g.doubleclick.net/g/collect");b("connect.pagead2.googlesyndication.com");' +
+							'g("https://www.google.com.au/x");h("google.com");',
+					),
+				);
+				const response = Option.getOrThrow(yield* run(new Request(`${origin}${loader}`), fake));
+				const body = yield* Effect.promise(() => response.text());
+
+				expect(body).toContain('ok("site.example/_gext/www.google.com","/ccm/collect")');
+				expect(body).toContain(
+					'ok("site.example/_gext/pagead2.googlesyndication.com","/ccm/collect","/gs")',
+				);
+				expect(body).toContain('f("https://site.example/_gext/stats.g.doubleclick.net/g/collect")');
+				expect(body).toContain('b("site.example/_gext/connect.pagead2.googlesyndication.com")');
+				expect(body).toContain('h("google.com")');
+				expect(body).toContain('g("https://www.google.com.au/x")');
+			}),
+		);
+
+		it.effect("is cached per path and country, except for server-side previews", () =>
 			Effect.gen(function* () {
 				const fake = upstream(() => script());
 				const cache = memoryCache();
@@ -155,12 +205,12 @@ describe("handle", () => {
 				expect(status(cached)).toBe(200);
 				expect(preview.headers.get("cache-control")).toBe("no-store");
 				expect(preview.headers.get("vary")).toBe("x-gtm-server-preview");
-				expect([...cache.entries.keys()]).toEqual([target]);
+				expect([...cache.entries.keys()]).toEqual([`${target}?geo=-`]);
 				expect(fake.calls).toHaveLength(2);
 			}),
 		);
 
-		it.effect("is not cached when sGTM sets cookies", () =>
+		it.effect("is not cached when the gateway sets cookies", () =>
 			Effect.gen(function* () {
 				const cache = memoryCache();
 				yield* run(
@@ -303,11 +353,119 @@ describe("handle", () => {
 				const body = yield* Effect.promise(() => response.text());
 				expect(fake.calls[0]!.path).toBe("/gtag/js?id=G-X");
 				expect(body).toBe(
-					CONTAINER.replaceAll("https://www.googletagmanager.com", `${origin}/_sgtm`).replaceAll(
+					CONTAINER.replaceAll("https://www.googletagmanager.com", `${origin}/_gtg`).replaceAll(
 						"www.googletagmanager.com",
-						"site.example/_sgtm",
+						"site.example/_gtg",
 					),
 				);
+			}),
+		);
+
+		it.effect("forwards a gateway request with its prefix to the container's gateway host", () =>
+			Effect.gen(function* () {
+				const sgtm = upstream(() => new Response(null, { status: 204 }));
+				const gateway = upstream(() => new Response(null, { status: 200 }));
+				const request = new Request(encoded("/_gtg/gs/ccm/collect?en=page_view&tid=AW-1"), {
+					headers: {
+						"cf-connecting-ip": "203.0.113.9",
+						"cf-ipcountry": "CZ",
+						cookie: "_gcl_aw=1; session=secret",
+					},
+				});
+
+				const response = yield* runWith(request, { gtmId: GTM_ID, sgtm, gateway });
+
+				expect(status(response)).toBe(200);
+				expect(sgtm.calls).toHaveLength(0);
+				const [call] = gateway.calls;
+				const headers = new Headers(call!.request.headers);
+				expect([call!.host, call!.path]).toEqual([
+					"gtm-ntq37t97.fps.goog",
+					"/_gtg/gs/ccm/collect?en=page_view&tid=AW-1",
+				]);
+				expect(headers.get("cookie")).toBe("_gcl_aw=1");
+				expect(headers.get("x-forwarded-for")).toBe("203.0.113.9");
+				expect(headers.get("x-forwarded-country")).toBe("CZ");
+			}),
+		);
+
+		it.effect(
+			"forwards an allowed Google host without the site's cookies and keeps redirects encoded",
+			() =>
+				Effect.gen(function* () {
+					const google = upstream(
+						() =>
+							new Response(null, {
+								status: 302,
+								headers: {
+									location:
+										"https://googleads.g.doubleclick.net/pagead/viewthroughconversion/1?x=1",
+									"set-cookie": "IDE=1; Domain=.doubleclick.net",
+								},
+							}),
+					);
+					const request = new Request(
+						encoded("/_gext/www.google.com/ccm/collect?en=page_view&tid=AW-1"),
+						{ headers: { "cf-connecting-ip": "203.0.113.9", cookie: "_gcl_aw=1" } },
+					);
+
+					const response = Option.getOrThrow(
+						yield* runWith(request, {
+							gtmId: GTM_ID,
+							sgtm: upstream(() => script()),
+							gateway: google,
+						}),
+					);
+
+					const [call] = google.calls;
+					const headers = new Headers(call!.request.headers);
+					expect([call!.host, call!.path]).toEqual([
+						"www.google.com",
+						"/ccm/collect?en=page_view&tid=AW-1",
+					]);
+					expect(headers.get("cookie")).toBeNull();
+					expect(headers.get("x-forwarded-for")).toBe("203.0.113.9");
+					expect(response.status).toBe(302);
+					expect(response.headers.getSetCookie()).toEqual([]);
+					const location = new URL(response.headers.get("location")!);
+					expect(location.origin).toBe(origin);
+					expect(decodeToken(location.pathname.slice(encodedPath.length))).toBe(
+						"/_gext/googleads.g.doubleclick.net/pagead/viewthroughconversion/1?x=1",
+					);
+				}),
+		);
+
+		it.effect("refuses Google hosts and paths outside the allowlist", () =>
+			Effect.gen(function* () {
+				const fake = upstream(() => script());
+				for (const target of [
+					"/_gext/evil.example/ccm/collect",
+					"/_gext/www.google.com/search?q=x",
+					"/_gext/www.google.com//evil.example/x",
+					"/_gext/accounts.google.com/",
+				]) {
+					expect(status(yield* run(new Request(encoded(target)), fake))).toBe(400);
+				}
+				expect(fake.calls).toHaveLength(0);
+			}),
+		);
+
+		it.effect("answers 404 to a gateway request without a container id", () =>
+			Effect.gen(function* () {
+				const fake = upstream(() => script());
+				const response = yield* runWith(new Request(encoded("/_gtg/gs/ccm/collect")), {
+					sgtm: fake,
+				});
+				expect(status(response)).toBe(404);
+				expect(fake.calls).toHaveLength(0);
+			}),
+		);
+
+		it.effect("refuses a gateway token whose path would leave the gateway", () =>
+			Effect.gen(function* () {
+				const fake = upstream(() => script());
+				expect(status(yield* run(new Request(encoded("/_gtg//evil.example/x")), fake))).toBe(400);
+				expect(fake.calls).toHaveLength(0);
 			}),
 		);
 

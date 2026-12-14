@@ -20,13 +20,14 @@ pnpm add @numoteq/analytics-kit effect
 Ad blockers do not only block `www.googletagmanager.com`. EasyPrivacy and the AdGuard filters also match the URL shapes of a first-party proxy (`/gtm.js`, `?id=GTM-`, `/gtag/js?`, `?v=2&tid=G-`), so a plain reverse proxy on your own domain gets filtered anyway. The proxy avoids every such shape:
 
 1. **Hashed paths.** The container loads from `/<hash>.js` and requests go to `/<hash>/<token>`. The hash derives from the site host, so the page and the Worker agree without configuration and no two sites share a path.
-2. **Rewritten hosts.** In every script served from sGTM, `www.googletagmanager.com` becomes `<site>/_sgtm`, so the container loads its dependencies and sends its hits first-party.
-3. **A shim** in front of the container encodes every data request under `/_sgtm` into a random-looking token. It hooks only what gtm.js and gtag.js send with: `fetch`, `navigator.sendBeacon` and the `src` of script and image elements.
-4. **The Worker** decodes tokens back into the path, strips the prefix and forwards them to sGTM.
+2. **Gateway mode.** The container comes from [Google tag gateway for advertisers](https://developers.google.com/tag-platform/tag-manager/gateway/setup-guide) (`gtm-<id>.fps.goog`) under `/_gtg`. In gateway mode Google's own code builds every endpoint the gateway supports (Ads conversions, `ccm/collect`, remarketing, …) as a path under `<site>/_gtg` instead of a Google host, whatever the container or the Google tag is set up to send, including destinations someone links to the Google tag outside GTM.
+3. **Rewritten hosts.** In every script the proxy serves, `www.googletagmanager.com` becomes `<site>/_gtg`, so dependencies such as `gtag/js` and the gateway health check load first-party too. The Google measurement hosts the gateway does not route (`www.google.com` measurement paths, `www.googleadservices.com`, `pagead2.googlesyndication.com`, `*.doubleclick.net` endpoints, …) become `<site>/_gext/<host>`. The list is `GOOGLE_HOSTS` in `src/paths.ts`; it is also the allowlist of the forward, so the Worker reaches no other host.
+4. **A shim** in front of the container encodes every request under `/_sgtm`, `/_gtg` and `/_gext` into a random-looking token. It hooks only what gtm.js and gtag.js send with: `fetch`, `navigator.sendBeacon` and the `src` of script and image elements.
+5. **The Worker** decodes tokens back into the path and forwards `/_sgtm` to sGTM, without the prefix, `/_gtg` to the container's gateway host, with it, and `/_gext/<host>/<path>` to `https://<host>/<path>` without the site's cookies. Cookies Google sets for its own domains are dropped, and a redirect to another allowed Google URL comes back encoded.
 
 The shim never loads GTM's service worker iframe, so gtag sends every hit from the page, without a failed request.
 
-The `sgtm` upstream (`SGTM_UPSTREAM`) carries everything the container sends: `/gtm.js`, `/gtag/js`, `/g/collect`, … Without it the loader serves an empty script and `/_sgtm` answers `404`.
+The `sgtm` upstream (`SGTM_UPSTREAM`) carries what the Google tag sends to its `server_container_url`: `/g/collect` and the server events. The gateway carries the container, its scripts and the Google endpoints it routes. Without `sgtm` the loader serves an empty script and both prefixes answer `404`; without `gtmId` the loader is empty and `/_gtg` answers `404`.
 
 ### Astro
 
@@ -90,9 +91,9 @@ const response = (await handler(request)) ?? (await site(request));
 
 ### Behaviour
 
-- **Loader:** fetched from sGTM with up to two retries and a 10 s timeout per attempt, then cached for 5 minutes in the Workers Cache API. Server-side preview requests (`X-Gtm-Server-Preview`) and responses that set cookies bypass the cache; a preview is answered `Cache-Control: no-store` with `Vary: X-Gtm-Server-Preview`, so no edge cache can hand it to a normal visitor.
+- **Loader:** fetched from the gateway with up to two retries and a 10 s timeout per attempt, then cached for 5 minutes in the Workers Cache API, once per country and region, because the gateway writes the visitor's location into the container. Server-side preview requests (`X-Gtm-Server-Preview`) and responses that set cookies bypass the cache; a preview is answered `Cache-Control: no-store` with `Vary: X-Gtm-Server-Preview`, so no edge cache can hand it to a normal visitor.
 - **Encoded requests:** forwarded once with a 5 s timeout. A hit is never retried, so it cannot count twice.
-- **Headers:** everything the browser sent is forwarded, Cloudflare's `cf-*` included, so sGTM tags can read `cf-ipcountry` and friends. Cookies are narrowed to `_ga*`, `_gid`, `_gcl_*`, `_fbp`, `_fbc`, `FPID`, `FPLC`, `FPAU`, `FPGCL*`, `FPGSID`, `_gtmeec`, `sznaiid` and `_dm_session_attributes`, plus Seznam's `sid` and `udid` when their values are in Seznam's format (`sid` starts with `id=<digits>`, `udid` is a UUID); a site's own `sid` session cookie never passes. `x-forwarded-for`, `-host` and `-proto` describe the original request (the first is rebuilt from `cf-connecting-ip`, so only on Cloudflare), and `authorization` never leaves the site.
+- **Headers:** everything the browser sent is forwarded, Cloudflare's `cf-*` included, so sGTM tags can read `cf-ipcountry` and friends. Cookies are narrowed to `_ga*`, `_gid`, `_gcl_*`, `_fbp`, `_fbc`, `FPID`, `FPLC`, `FPAU`, `FPGCL*`, `FPGSID`, `_gtmeec`, `sznaiid` and `_dm_session_attributes`, plus Seznam's `sid` and `udid` when their values are in Seznam's format (`sid` starts with `id=<digits>`, `udid` is a UUID); a site's own `sid` session cookie never passes. `x-forwarded-for`, `-host` and `-proto` describe the original request (the first is rebuilt from `cf-connecting-ip`, so only on Cloudflare), and `authorization` never leaves the site. Requests to the gateway carry the same headers without `cf-*`, plus the location the gateway documents: `x-forwarded-country`, `x-forwarded-region` and `x-forwarded-geolocation` from `request.cf` (outside Workers only the country, from `cf-ipcountry`).
 - **Failures:** an upstream that is unreachable or too slow answers `502` and logs a warning, an unknown token or a path under no prefix `400`, a plain data request under a prefix `404`. The site's own error page never shows.
 - **Turned off:** a part with missing or invalid options logs why once and turns itself off. The loader then answers an empty script with `Cache-Control: no-store`, so pages in previews and local development load quietly.
 - **Logs:** JSON, only for the cases above. Workers Logs already record every request.
@@ -102,7 +103,7 @@ const response = (await handler(request)) ?? (await site(request));
 Server container:
 
 - **Container Settings → Server container URL:** `https://<site>/_sgtm`. It does not affect routing: the Worker forwards default paths, which sGTM accepts with or without the URL's path.
-- **Clients:** a **Google Tag Manager: Web Container** client allowing your web container id, the **GA4** client, and the **Data Client** (see [Server events](#server-events)). Check that `/gtm.js?id=<id>` on sGTM returns JavaScript.
+- **Clients:** the **GA4** client and the **Data Client** (see [Server events](#server-events)). The container is no longer served by sGTM, so a **Web Container** client is not needed.
 
 Web container:
 
@@ -266,7 +267,9 @@ The domain is a small heuristic, not the Public Suffix List: it handles `www.` a
 
 ## Limits
 
-- Requests the browser sends straight to Google or Meta domains (Ads conversion pings, `google.com/ccm`, the Meta pixel) are not proxied. Move those tags into the server container.
+- A Google host that is not on `GOOGLE_HOSTS` stays direct; a new one Google starts using needs an entry. Hosts the scripts build at run time (`<id>.fls.doubleclick.net` of Floodlight) are not rewritten. Other vendors' scripts, such as the Meta pixel, go to their own domains: the proxy forwards only to sGTM, the gateway and `GOOGLE_HOSTS`, never to an arbitrary host.
+- Requests to `/_gext` reach Google from the Worker, with the visitor's address in `x-forwarded-for` and location headers; whether a Google endpoint uses them is Google's.
+- The gateway forwards what the container sends, consent pings included; what an Ads ping without consent may carry is Google's consent mode, not the proxy's.
 - The shim hooks `fetch` with a string or `URL`, `sendBeacon` and the `src` of script and image elements. It does not hook `XMLHttpRequest`, `setAttribute("src")` or `fetch(new Request(…))`. A script you add to the page must send through the hooked channels to be proxied.
 - The token is obfuscation, not encryption: the shim carries everything needed to decode it. It defeats static URL patterns and authenticates nothing.
 - The proxy is transport only. It forwards every hit, with its cookies, and reads the consent the hit carries (`gcs`) solely to expire the cookies the visitor did not allow. Keep consent mode and your CMP as they are.

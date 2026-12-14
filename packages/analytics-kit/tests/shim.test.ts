@@ -100,6 +100,22 @@ describe("shim", () => {
 		}
 	});
 
+	it("encodes requests under the gateway and the external prefix the same way", async () => {
+		const { window, sent, create } = install();
+		const adsHit = "/_gtg/gs/ccm/collect?en=page_view&tid=AW-18110758863";
+		const googleHit = "/_gext/www.google.com/ccm/collect?en=page_view&tid=AW-18110758863";
+
+		await (window["fetch"] as (input: unknown) => Promise<Response>)(`${origin}${adsHit}`);
+		create("HTMLImageElement").src = adsHit;
+		create("HTMLImageElement").src = `${origin}${googleHit}`;
+
+		expect(sent.map(decoded)).toEqual([adsHit, adsHit, googleHit]);
+		for (const value of sent) {
+			expect(String(value)).not.toContain("/_gtg");
+			expect(String(value)).not.toContain("ccm");
+		}
+	});
+
 	it("gives every request a different token", () => {
 		const { sent, create } = install();
 		create("HTMLImageElement").src = sgtmHit;

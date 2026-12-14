@@ -1,9 +1,9 @@
-import { SGTM_PREFIX } from "./paths.js";
+import { EXTERNAL_PREFIX, GATEWAY_PREFIX, SGTM_PREFIX } from "./paths.js";
 
 /**
- * The shim prepended to `gtm.js`. It encodes every same-origin request under the sGTM prefix,
- * through the channels gtm.js and gtag.js send with: `fetch`, `sendBeacon` and the `src` of script
- * and image elements. The service worker iframe under the sGTM prefix is never loaded, in this
+ * The shim prepended to `gtm.js`. It encodes every same-origin request under the sGTM, the
+ * gateway or the external prefix, through the channels gtm.js and gtag.js send with: `fetch`,
+ * `sendBeacon` and the `src` of script and image elements. The service worker iframe under the sGTM prefix is never loaded, in this
  * window or any same-origin frame, so gtag sends from the page without a failed request.
  *
  * The token encoding is a copy of `encodeToken` in `codec.ts`; the tests round-trip both.
@@ -14,7 +14,7 @@ export function shimSource(encodedPrefix: string): string {
 	if (window.__analyticsShim) return;
 	window.__analyticsShim = true;
 
-	var PREFIX = ${JSON.stringify(`${SGTM_PREFIX}/`)};
+	var PREFIXES = ${JSON.stringify([`${SGTM_PREFIX}/`, `${GATEWAY_PREFIX}/`, `${EXTERNAL_PREFIX}/`])};
 	var ENCODED = ${JSON.stringify(encodedPrefix)};
 
 	function ours(value) {
@@ -22,7 +22,10 @@ export function shimSource(encodedPrefix: string): string {
 			// Script URLs arrive as TrustedScriptURL where Trusted Types exist; they stringify to the URL.
 			var url = new window.URL(String(value), window.location.href);
 			if (url.origin !== window.location.origin) return null;
-			return url.pathname.indexOf(PREFIX) === 0 ? url : null;
+			for (var index = 0; index < PREFIXES.length; index += 1) {
+				if (url.pathname.indexOf(PREFIXES[index]) === 0) return url;
+			}
+			return null;
 		} catch (error) {
 			return null;
 		}
