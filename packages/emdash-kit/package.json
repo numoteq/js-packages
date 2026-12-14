@@ -53,12 +53,12 @@
 	},
 	"devDependencies": {
 		"@types/react": "19.3.3",
-		"astro": "7.4.13",
-		"effect": "4.1.7",
-		"emdash": "1.6.0",
+		"astro": "7.4.14",
+		"effect": "4.2.1",
+		"emdash": "1.7.0",
 		"react": "19.3.1",
 		"takumi-js": "2.22.1",
-		"tsdown": "0.23.7",
+		"tsdown": "0.23.8",
 		"typescript": "6.0.3",
 		"vitest": "5.1.2"
 	},
