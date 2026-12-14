@@ -67,11 +67,11 @@
 	},
 	"devDependencies": {
 		"@c15t/integrations": "3.3.0",
-		"@effect/vitest": "4.1.7",
-		"astro": "7.4.13",
+		"@effect/vitest": "4.2.1",
+		"astro": "7.4.14",
 		"c15t": "3.3.0",
-		"effect": "4.1.7",
-		"tsdown": "0.23.7",
+		"effect": "4.2.1",
+		"tsdown": "0.23.8",
 		"typescript": "6.0.3",
 		"vitest": "5.1.2"
 	},
