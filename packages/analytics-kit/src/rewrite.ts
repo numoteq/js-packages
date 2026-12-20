@@ -4,7 +4,7 @@ const encoder = new TextEncoder();
 
 /** Cookies forwarded to sGTM. Everything else stays between the browser and the site. */
 export const COOKIE_ALLOW =
-	/^(_ga|_gid|_gcl_|_fbp$|_fbc$|FPID$|FPLC$|FPAU$|FPGCL|FPGSID$|_gtmeec$|sznaiid$|_dm_session_attributes$)/;
+	/^(_ga|_gid|_gcl_|_fbp$|_fbc$|FPID$|FPLC$|FPAU$|FPGCL|FPGSID$|_gtmeec$|sznaiid$|hg_ocm_id$|_dm_session_attributes$)/;
 
 /**
  * Seznam's `sul.js` identity cookies, which its server-to-server measurement needs. Their names are

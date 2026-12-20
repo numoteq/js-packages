@@ -49,8 +49,8 @@ describe("filterCookies", () => {
 	});
 
 	it("keeps the Sklik and Google Ads server cookies", () => {
-		expect(filterCookies("sznaiid=123; _dm_session_attributes=abc; other=1")).toBe(
-			"sznaiid=123; _dm_session_attributes=abc",
+		expect(filterCookies("sznaiid=123; hg_ocm_id=h1; _dm_session_attributes=abc; other=1")).toBe(
+			"sznaiid=123; hg_ocm_id=h1; _dm_session_attributes=abc",
 		);
 	});
 
