@@ -101,7 +101,7 @@ export function createAnalytics(options: AnalyticsClientOptions): AnalyticsClien
 	const proxyLayers = Layer.mergeAll(
 		ProxyConfig.layer(resolved),
 		Sgtm.layer(resolved.sgtm),
-		Gateway.live,
+		Gateway.layer(resolved.google, resolved.googleInvalid),
 		ResponseCache.workers,
 	);
 	const logWarnings = <R>(runtime: AnalyticsRuntime<R>) => {

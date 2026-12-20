@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest";
 
+import { encodeToken } from "../src/codec.js";
 import { createAnalytics, createProxyHandler } from "../src/index.js";
 import { encodedPrefix, loaderPath } from "../src/paths.js";
 
 const origin = "https://site.example";
 const loader = `${origin}${loaderPath("site.example")}`;
+const encoded = (plain: string) =>
+	`${origin}${encodedPrefix("site.example")}${encodeToken(plain, crypto.getRandomValues(new Uint8Array(4)))}`;
 const GTM_ID = "GTM-NTQ37T97";
 
 const script = () => new Response("var a=1;", { headers: { "content-type": "text/javascript" } });
@@ -20,7 +23,7 @@ beforeEach(() => {
 	gatewayCalls = [];
 	vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
 		const url = new URL(input instanceof Request ? input.url : String(input));
-		gatewayCalls.push(`${url.host}${url.pathname}`);
+		gatewayCalls.push(`${url.href}`);
 		return script();
 	});
 });
@@ -36,6 +39,81 @@ describe("createProxyHandler", () => {
 
 		expect(await response!.text()).toContain("var a=1;");
 		expect(await handler(new Request(`${origin}/blog`))).toBeNull();
+	});
+
+	it("routes gateway and /_gext requests through the google base URL override", async () => {
+		const handler = createProxyHandler({
+			gtmId: GTM_ID,
+			sgtm,
+			google: "http://localhost:4002/google",
+		});
+
+		const loaderResponse = await handler(new Request(loader));
+		expect(loaderResponse!.status).toBe(200);
+		expect(await loaderResponse!.text()).toContain("var a=1;");
+
+		const gtgResponse = await handler(
+			new Request(encoded("/_gtg/gs/ccm/collect?en=page_view&tid=AW-1")),
+		);
+		expect(gtgResponse!.status).toBe(200);
+
+		const gextResponse = await handler(
+			new Request(encoded("/_gext/pagead2.googlesyndication.com/ccm/collect?en=page_view")),
+		);
+		expect(gextResponse!.status).toBe(200);
+
+		const blocked = await handler(new Request(encoded("/_gext/evil.example/ccm/collect")));
+		expect(blocked!.status).toBe(400);
+
+		expect(gatewayCalls).toEqual([
+			`http://localhost:4002/google/gtm-ntq37t97.fps.goog/_gtg/gtm.js?id=${GTM_ID}`,
+			"http://localhost:4002/google/gtm-ntq37t97.fps.goog/_gtg/gs/ccm/collect?en=page_view&tid=AW-1",
+			"http://localhost:4002/google/pagead2.googlesyndication.com/ccm/collect?en=page_view",
+		]);
+	});
+
+	it("routes gateway and /_gext requests through a google binding override", async () => {
+		const calls: string[] = [];
+		const handler = createProxyHandler({
+			gtmId: GTM_ID,
+			sgtm,
+			google: {
+				fetch: async (request) => {
+					calls.push(request.url);
+					return script();
+				},
+			},
+		});
+
+		expect((await handler(new Request(loader)))!.status).toBe(200);
+		expect(
+			(await handler(new Request(encoded("/_gext/www.google.com/ccm/collect?en=view"))))!.status,
+		).toBe(200);
+		expect(calls).toEqual([
+			`http://analytics.internal/gtm-ntq37t97.fps.goog/_gtg/gtm.js?id=${GTM_ID}`,
+			"http://analytics.internal/www.google.com/ccm/collect?en=view",
+		]);
+		expect(gatewayCalls).toEqual([]);
+	});
+
+	it("warns at startup and fails closed with 502 when google override is invalid", async () => {
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		const handler = createProxyHandler({
+			gtmId: GTM_ID,
+			sgtm,
+			google: "not-a-url",
+		});
+
+		expect((await handler(new Request(loader)))!.status).toBe(502);
+		expect((await handler(new Request(encoded("/_gext/www.google.com/ccm/collect"))))!.status).toBe(
+			502,
+		);
+		expect(gatewayCalls).toEqual([]);
+		expect(log).toHaveBeenCalledTimes(3);
+		expect(String(log.mock.calls[0]![0])).toContain("google is invalid");
+		expect(String(log.mock.calls[1]![0])).toContain("google upstream is invalid");
+		expect(String(log.mock.calls[2]![0])).toContain("google upstream is invalid");
+		log.mockRestore();
 	});
 
 	it("turns itself off, logs why once and still answers every route safely", async () => {
@@ -67,7 +145,7 @@ describe("createProxyHandler", () => {
 
 		expect(aborted!.status).toBe(204);
 		expect(alive!.status).toBe(200);
-		expect(gatewayCalls).toEqual(["gtm-ntq37t97.fps.goog/_gtg/gtm.js"]);
+		expect(gatewayCalls).toEqual([`https://gtm-ntq37t97.fps.goog/_gtg/gtm.js?id=${GTM_ID}`]);
 	});
 });
 

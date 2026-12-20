@@ -25,7 +25,7 @@ import {
 	upstreamHeaders,
 } from "./rewrite.js";
 import { renderShim } from "./shim.js";
-import { callUpstream, type UpstreamTarget } from "./upstream.js";
+import { callGateway, callUpstream, type UpstreamTarget } from "./upstream.js";
 
 const encoder = new TextEncoder();
 
@@ -69,7 +69,8 @@ export class Sgtm extends Context.Service<Sgtm, { readonly client: Option.Option
 /**
  * Google over HTTPS: the tag gateway for advertisers (`https://<gtm-id>.fps.goog`), which serves
  * the container in gateway mode and takes the requests built under the gateway prefix, and the
- * Google measurement hosts the gateway does not route.
+ * Google measurement hosts the gateway does not route. An optional override routes both to
+ * `<base>/<original host><path>` (for tests and labs).
  */
 export class Gateway extends Context.Service<
 	Gateway,
@@ -81,13 +82,18 @@ export class Gateway extends Context.Service<
 		) => Effect.Effect<Response, UpstreamUnavailable>;
 	}
 >()("@numoteq/analytics-kit-kit/gateway") {
-	static readonly live: Layer.Layer<Gateway> = Layer.succeed(Gateway, {
-		fetch: (host, path, init) =>
-			Effect.tryPromise({
-				try: (signal) => fetch(`https://${host}${path}`, { ...init, signal }),
-				catch: (cause) => new UpstreamUnavailable({ reason: "gateway fetch failed", cause }),
-			}),
-	});
+	static layer(target: UpstreamTarget | undefined, disabled = false): Layer.Layer<Gateway> {
+		return Layer.succeed(Gateway, {
+			fetch: (host, path, init) =>
+				disabled
+					? Effect.fail(new UpstreamUnavailable({ reason: "google upstream is invalid" }))
+					: Effect.tryPromise({
+							try: (signal) => callGateway(target, host, path, { ...init, signal }),
+							catch: (cause) => new UpstreamUnavailable({ reason: "gateway fetch failed", cause }),
+						}),
+		});
+	}
+	static readonly live: Layer.Layer<Gateway> = Gateway.layer(undefined);
 }
 
 /** Shared cache for the assembled loader. */

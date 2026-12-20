@@ -24,6 +24,23 @@ export const BaseUrl = Schema.String.check(
 /** A binding or an origin such as `https://sgtm.example.com`; a path would be dropped, so it fails. */
 export const Upstream = Schema.Union([Binding, BaseUrl]);
 
+/** An http(s) base URL with an optional path prefix and no query or hash, for the Google override. */
+export const GoogleBaseUrl = Schema.String.check(
+	Schema.makeFilter(
+		(value) => {
+			if (!URL.canParse(value)) return false;
+			const url = new URL(value);
+			return /^https?:$/.test(url.protocol) && url.search === "" && url.hash === "";
+		},
+		{
+			expected: "an http(s) base URL without query or hash, such as http://localhost:4002/google",
+		},
+	),
+);
+
+/** A binding or a base URL (with an optional path prefix) that replaces Google hosts. */
+export const GoogleUpstream = Schema.Union([Binding, GoogleBaseUrl]);
+
 /** The web container id (`GTM-…`) whose `gtm.js` is loaded, not the server container. */
 export const GtmId = Schema.String.check(
 	Schema.isPattern(/^GTM-[A-Z0-9]+$/, { expected: "a GTM-… id" }),

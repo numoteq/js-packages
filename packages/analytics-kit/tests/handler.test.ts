@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import { Effect, Fiber, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
 
@@ -562,6 +562,87 @@ describe("handle", () => {
 				const request = new Request(`${origin}${loader}`, { headers: { cookie: "FPID=1" } });
 
 				expect(setCookies(yield* run(request, fake))).toEqual([]);
+			}),
+		);
+	});
+
+	describe("google override", () => {
+		afterEach(() => {
+			vi.unstubAllGlobals();
+		});
+
+		it("accepts origin-only URLs, path prefixes, trailing slashes and bindings; rejects query/hash/non-http", () => {
+			const okPrefix = resolveOptions({
+				gtmId: GTM_ID,
+				sgtm: "http://localhost:4002",
+				google: "http://localhost:4002/google",
+			});
+			expect(okPrefix.warnings).toEqual([]);
+			expect(okPrefix.googleInvalid).toBe(false);
+			expect(okPrefix.google).toBeInstanceOf(URL);
+
+			const okOrigin = resolveOptions({
+				gtmId: GTM_ID,
+				sgtm: "http://localhost:4002",
+				google: "http://localhost:4002/",
+			});
+			expect(okOrigin.warnings).toEqual([]);
+			expect(okOrigin.googleInvalid).toBe(false);
+
+			const okBinding = resolveOptions({
+				gtmId: GTM_ID,
+				sgtm: "http://localhost:4002",
+				google: { fetch: async () => new Response(null, { status: 204 }) },
+			});
+			expect(okBinding.warnings).toEqual([]);
+			expect(okBinding.googleInvalid).toBe(false);
+
+			for (const bad of [
+				"not-a-url",
+				"ftp://localhost:4002/google",
+				"http://localhost:4002/google?x=1",
+				"http://localhost:4002/google#frag",
+			]) {
+				const res = resolveOptions({
+					gtmId: GTM_ID,
+					sgtm: "http://localhost:4002",
+					google: bad,
+				});
+				expect(res.google).toBeUndefined();
+				expect(res.googleInvalid).toBe(true);
+				expect(res.warnings).toHaveLength(1);
+				expect(res.warnings[0]).toContain("google");
+			}
+		});
+
+		it.effect("strips a trailing slash on the google base URL and keeps allowlist checks", () =>
+			Effect.gen(function* () {
+				const seen: string[] = [];
+				vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+					seen.push(input instanceof Request ? input.url : String(input));
+					return new Response(null, { status: 204 });
+				});
+				const resolved = resolveOptions({
+					gtmId: GTM_ID,
+					sgtm: "http://localhost:4002",
+					google: "http://localhost:4002/google/",
+				});
+				const res = yield* handle(
+					new Request(encoded("/_gext/googleads.g.doubleclick.net/pagead/viewthroughconversion/1")),
+				).pipe(
+					Effect.provide(
+						Layer.mergeAll(
+							ProxyConfig.layer(resolved),
+							Sgtm.layer(resolved.sgtm),
+							Gateway.layer(resolved.google, resolved.googleInvalid),
+							memoryCache().layer,
+						),
+					),
+				);
+				expect(status(res)).toBe(204);
+				expect(seen).toEqual([
+					"http://localhost:4002/google/googleads.g.doubleclick.net/pagead/viewthroughconversion/1",
+				]);
 			}),
 		);
 	});

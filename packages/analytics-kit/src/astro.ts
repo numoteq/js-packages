@@ -10,6 +10,12 @@ export interface AnalyticsAstroOptions {
 	readonly gtmIdVar?: string;
 	/** Workers VPC or service binding that reaches sGTM. Default `SGTM_UPSTREAM`. */
 	readonly sgtmBinding?: string;
+	/**
+	 * Worker var with a base URL (or binding) that replaces Google for the tag gateway and `/_gext`
+	 * hosts; for tests and labs. Default `ANALYTICS_GOOGLE_UPSTREAM`. Empty or unset uses real
+	 * Google.
+	 */
+	readonly googleVar?: string;
 	readonly serverEvents?: ServerEventsAstroOptions;
 }
 
@@ -57,6 +63,7 @@ const MIDDLEWARE_ID = "virtual:@numoteq/analytics-kit/middleware";
 function middlewareSource(
 	gtmIdVar: string,
 	sgtmBinding: string,
+	googleVar: string,
 	serverEvents: ServerEventsAstroOptions,
 ): string {
 	return `import { env } from "cloudflare:workers";
@@ -68,6 +75,7 @@ function getClient() {
 	instance ??= createAnalytics({
 		gtmId: env[${JSON.stringify(gtmIdVar)}],
 		sgtm: env[${JSON.stringify(sgtmBinding)}],
+		google: env[${JSON.stringify(googleVar)}] || undefined,
 		serverEvents: { path: ${JSON.stringify(serverEvents.path ?? "/data")} },
 	});
 	return instance;
@@ -108,6 +116,7 @@ export function analytics(options: AnalyticsAstroOptions = {}): AstroIntegration
 	const source = middlewareSource(
 		options.gtmIdVar ?? "GTM_ID",
 		options.sgtmBinding ?? "SGTM_UPSTREAM",
+		options.googleVar ?? "ANALYTICS_GOOGLE_UPSTREAM",
 		options.serverEvents ?? {},
 	);
 	return {

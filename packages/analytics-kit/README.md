@@ -52,6 +52,7 @@ The integration adds middleware that runs before every other middleware and sets
 
 - `GTM_ID` is the id of the **web** container whose `gtm.js` is loaded, not of the server container. sGTM knows its own container from its deployment.
 - `SGTM_UPSTREAM` reaches sGTM: a Workers VPC binding keeps it off the public internet; a service binding works too, and so does a plain origin such as `https://sgtm.example.com` (no path).
+- `ANALYTICS_GOOGLE_UPSTREAM` (optional, for tests and labs): base URL (with an optional path prefix, e.g. `http://localhost:4002/google`) or binding that replaces Google for the tag gateway and `/_gext` hosts. Leave it unset or empty in production.
 
 Server events are on whenever `SGTM_UPSTREAM` is set; the middleware sets `locals.analytics` on every request. Other names:
 
@@ -59,6 +60,7 @@ Server events are on whenever `SGTM_UPSTREAM` is set; the middleware sets `local
 analytics({
 	gtmIdVar: "WEB_GTM",
 	sgtmBinding: "TAGGING",
+	googleVar: "GOOGLE_UPSTREAM",
 	serverEvents: { path: "/events" },
 });
 ```
@@ -85,9 +87,14 @@ import { createProxyHandler } from "@numoteq/analytics-kit";
 const handler = createProxyHandler({
 	gtmId: env.GTM_ID,
 	sgtm: env.SGTM_UPSTREAM,
+	google: env.ANALYTICS_GOOGLE_UPSTREAM, // optional, tests and labs only
 });
 const response = (await handler(request)) ?? (await site(request));
 ```
+
+#### Lab / tests
+
+Pass `google` (a base URL with an optional path prefix, or a Workers binding) to redirect Google tag gateway and `/_gext` requests away from Google. Every request goes to `<base>/<original host><path>` — for example, with `google: "http://localhost:4002/google"`, the container loads from `http://localhost:4002/google/gtm-lab0000.fps.goog/_gtg/gtm.js?id=GTM-LAB0000` and an allowed external host request goes to `http://localhost:4002/google/pagead2.googlesyndication.com/...`. The `GOOGLE_HOSTS` allowlist is unchanged: the override changes only where requests go, not which hosts or paths are allowed. Omit `google` in production so requests go directly to `https://<original host><path>`. If `google` is set to an invalid value (not an `http(s)` URL without query/hash and not a binding), the proxy logs a warning once and fails closed with `502` instead of calling Google.
 
 ### Behaviour
 

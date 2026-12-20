@@ -29,3 +29,28 @@ export function callUpstream(
 		? fetch(new URL(path, target), init)
 		: target.fetch(new Request(`${PLACEHOLDER}${path}`, init));
 }
+
+/**
+ * One request to a Google host (the tag gateway or an allowlisted `/_gext` host). Without
+ * `target`, goes directly to `https://<host><path>`. With a base URL, goes to
+ * `<base>/<host><path>` (preserving any path prefix on `<base>`). With a binding, goes to
+ * `http://analytics.internal/<host><path>`.
+ */
+export function callGateway(
+	target: UpstreamTarget | undefined,
+	host: string,
+	path: string,
+	init: RequestInit,
+): Promise<Response> {
+	if (!path.startsWith("/") || path.startsWith("//")) {
+		throw new Error(`refusing a non-canonical gateway path: ${path}`);
+	}
+	if (target === undefined) {
+		return fetch(`https://${host}${path}`, init);
+	}
+	if (target instanceof URL) {
+		const basePath = target.pathname.endsWith("/") ? target.pathname.slice(0, -1) : target.pathname;
+		return fetch(new URL(`${basePath}/${host}${path}`, target.origin), init);
+	}
+	return target.fetch(new Request(`${PLACEHOLDER}/${host}${path}`, init));
+}
