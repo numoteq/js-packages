@@ -1,6 +1,6 @@
 import { fontData } from "astro:assets";
 import { Context, Effect, Layer } from "effect";
-import type { FontDetails, FontLoader } from "takumi-js";
+import type { FallbackAsset, FontDetails } from "takumi-js";
 
 import { AssetUnavailable, Assets } from "./platform.js";
 
@@ -24,7 +24,7 @@ export class Fonts extends Context.Service<
 		readonly faces: Effect.Effect<ReadonlyArray<FontDetails>, AssetUnavailable>;
 		/** `:root` declarations of the Fonts API variables, to put before the site's CSS. */
 		readonly variables: string;
-		readonly fallback: (characters: string[]) => FontLoader[] | undefined;
+		readonly fallback: () => FallbackAsset[] | undefined;
 	}
 >()("@numoteq/emdash-kit/fonts") {
 	static layer(fallbacks: ReadonlyArray<FallbackFont>): Layer.Layer<Fonts, never, Assets> {
@@ -72,8 +72,11 @@ export class Fonts extends Context.Service<
 						fallbacks.length === 0
 							? undefined
 							: fallbacks.map(({ name, url }) => ({
-									name,
-									data: () => Effect.runPromise(assets.read(url)),
+									type: "font",
+									font: {
+										name,
+										data: () => Effect.runPromise(assets.read(url)),
+									},
 								})),
 				};
 			}),

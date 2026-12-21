@@ -61,12 +61,12 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"dependencies": {
-		"@ahasend/sdk": "0.8.0"
+		"@ahasend/sdk": "0.9.0"
 	},
 	"devDependencies": {
-		"@emdash-cms/plugin-cli": "0.13.8",
-		"emdash": "1.7.0",
-		"tsdown": "0.23.8",
+		"@emdash-cms/plugin-cli": "0.13.9",
+		"emdash": "1.7.1",
+		"tsdown": "0.23.10",
 		"typescript": "6.0.3",
 		"vitest": "5.1.2"
 	},

@@ -198,7 +198,7 @@ describe("route", () => {
 		files.set("logo.png", new Uint8Array([1, 2, 3]));
 		try {
 			expect((await get(await signed({ title: "Kontakt" }))).status).toBe(200);
-			expect(builds).toBe(2);
+			expect(builds).toBe(1);
 		} finally {
 			files.set("logo.png", good);
 		}

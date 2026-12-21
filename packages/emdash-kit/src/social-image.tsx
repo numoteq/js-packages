@@ -65,7 +65,7 @@ export interface CardContext<P> {
 	/**
 	 * The `src` of an `<img>` in the card for an image field's value or a media setting
 	 * (`settings.favicon`), read from EmDash's storage; null without a stored file. An image Takumi
-	 * cannot decode is logged and the card is built again with every `media()` null.
+	 * cannot decode is logged and left out of the card.
 	 */
 	readonly media: (value: Media | null | undefined) => Promise<string | null>;
 }
@@ -244,8 +244,8 @@ export function socialImage<P extends SocialImageParams<P>>(
 		return {
 			css: `${fonts.variables}\n${options.css}`,
 			fonts: [...(yield* fonts.faces)],
-			loadFallbackFonts: fonts.fallback,
-			emoji: "from-font" as const,
+			loadFallbacks: fonts.fallback,
+			emoji: false as const,
 		};
 	});
 
