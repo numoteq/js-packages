@@ -57,8 +57,8 @@ export class Assets extends Context.Service<
 }
 
 /**
- * Takumi rejected a render, typically because an image in it cannot be decoded (a damaged upload a
- * browser still shows). Without this the rejection would be a defect: a 500 with nothing logged.
+ * Takumi rejected a render. Without this the rejection would be a defect: a 500 with nothing
+ * logged.
  */
 export class RenderFailed extends Schema.TaggedError<RenderFailed>()("EmdashKit.RenderFailed", {
 	what: Schema.String,
