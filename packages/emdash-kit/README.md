@@ -1,11 +1,13 @@
 # @numoteq/emdash-kit
 
-Server pieces for [EmDash](https://emdashcms.com) sites on Astro and Cloudflare Workers. Each subpath is a module of its own with its own options; neither imports the other.
+Server pieces for [EmDash](https://emdashcms.com) sites on Astro and Cloudflare Workers. Each subpath is a module of its own with its own options; none imports another.
 
 - `@numoteq/emdash-kit/social-image`: the image a share of a page shows, drawn by [Takumi](https://takumi.kane.tw) from the site's own card component, stylesheet and fonts, behind a signed URL.
 - `@numoteq/emdash-kit/favicon`: every icon a site needs, drawn from the favicon in the admin (Settings > General).
+- `@numoteq/emdash-kit/file-block`: the `file` block of the rich text editor, a document picked from the Media Library to download.
+- `@numoteq/emdash-kit/video`: YouTube and Vimeo embeds that load nothing from those services before the visitor plays the video.
 
-The design stays with the site: the card is the site's own JSX with its own classes and the data it reads itself.
+The design stays with the site: the card is the site's own JSX with its own classes and the data it reads itself, and files and videos are rendered by the site's own components.
 
 ## Install
 
@@ -118,3 +120,52 @@ The links and manifest icons carry `?v=` with the favicon's media ID and how the
 `EmDashHead` still links the uploaded original as `<link rel="icon">`; EmDash has no option to leave it out.
 
 The manifest is the site's own route; it takes its icons from `favicon.manifestIcons()`.
+
+## File block
+
+EmDash renders a `file` block but its editor has no command that inserts one, and the Block Kit `media_picker` takes images only. This plugin adds `/file` with a select of the library's documents (every `application/*` file, newest first).
+
+```ts
+// astro.config.mjs
+import { fileBlock } from "@numoteq/emdash-kit/file-block";
+
+emdash({
+	plugins: [
+		fileBlock({
+			components: new URL("./src/components/blocks/prose-components.ts", import.meta.url),
+			labels: { block: "Soubor ke stažení" },
+		}),
+	],
+});
+```
+
+`components` is the site's module that exports `blockComponents`, which EmDash merges into every `PortableText` of the site. The renderer gets a `FileBlock`; one with no `file` has nothing to show yet:
+
+```ts
+// src/components/blocks/prose-components.ts
+export const blockComponents = { file: ProseFile, iframe: ProseIframe };
+```
+
+```astro
+---
+import type { FileBlock } from "@numoteq/emdash-kit/file-block";
+
+const { title, file } = Astro.props.node as FileBlock;
+---
+{file && <a href={file.url} download={file.filename}>{title || file.filename}</a>}
+```
+
+- **No query on the page.** Every save writes the picked file's name, address and size into the block, in rich text fields and in the rich text of page blocks. It cannot go stale: EmDash replaces only images, a new version of a document is a new file.
+- **Uploads.** EmDash decides what may be uploaded; EmDash 1.7 takes PDF but not Word, Excel or ZIP.
+- **Usage.** EmDash's media usage tracking does not see plugin blocks, so the library does not list the entry as a use of the file.
+
+## Video
+
+`videoPlayer(address)` recognises the address EmDash's `iframe` block (`/youtube`, `/iframe`) stores and returns the `provider`, the player's `src`, set to play at once and to track as little as the service allows, and for YouTube a `thumbnail`. Any other address returns `null`; render it as EmDash does. The site shows the thumbnail with its own play button and puts the iframe on the page after a click.
+
+The thumbnail comes from the site itself, through one route:
+
+```ts
+// src/pages/video-thumbnail/[id].jpg.ts
+export { youtubeThumbnail as GET } from "@numoteq/emdash-kit/video";
+```

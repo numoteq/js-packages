@@ -1,15 +1,17 @@
 {
 	"name": "@numoteq/emdash-kit",
 	"version": "0.4.1",
-	"description": "Server pieces for EmDash sites on Cloudflare Workers: signed social images drawn by Takumi with the site's own stylesheet and fonts, and favicons derived from the admin's favicon",
+	"description": "Server pieces for EmDash sites on Cloudflare Workers: signed social images drawn by Takumi with the site's own stylesheet and fonts, favicons derived from the admin's favicon, files to download in rich text, and video embeds that load on click",
 	"keywords": [
 		"astro",
 		"cloudflare-workers",
 		"emdash",
 		"favicon",
+		"file-download",
 		"og-image",
 		"social-image",
-		"takumi"
+		"takumi",
+		"youtube"
 	],
 	"homepage": "https://github.com/numoteq/js-packages/tree/main/packages/emdash-kit#readme",
 	"bugs": {
@@ -41,6 +43,18 @@
 		"./favicon": {
 			"types": "./dist/favicon.d.mts",
 			"import": "./dist/favicon.mjs"
+		},
+		"./file-block": {
+			"types": "./dist/file-block/index.d.mts",
+			"import": "./dist/file-block/index.mjs"
+		},
+		"./file-block/plugin": {
+			"types": "./dist/file-block/plugin.d.mts",
+			"import": "./dist/file-block/plugin.mjs"
+		},
+		"./video": {
+			"types": "./dist/video.d.mts",
+			"import": "./dist/video.mjs"
 		}
 	},
 	"publishConfig": {

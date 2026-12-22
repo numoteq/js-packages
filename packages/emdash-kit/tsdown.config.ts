@@ -5,6 +5,9 @@ export default defineConfig({
 	entry: {
 		"social-image": "src/social-image.tsx",
 		favicon: "src/favicon.tsx",
+		"file-block/index": "src/file-block/index.ts",
+		"file-block/plugin": "src/file-block/plugin.ts",
+		video: "src/video.ts",
 	},
 	format: "esm",
 	dts: true,
