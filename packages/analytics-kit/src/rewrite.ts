@@ -65,72 +65,26 @@ function replaceBytes(input: Uint8Array, from: Uint8Array, to: Uint8Array): Uint
 	return concatBytes(chunks);
 }
 
-/** A byte that may continue a hostname: a match followed by one is part of a longer host. */
-function continuesHost(byte: number | undefined): boolean {
-	if (byte === undefined) return false;
-	return (
-		(byte >= 0x30 && byte <= 0x39) ||
-		(byte >= 0x41 && byte <= 0x5a) ||
-		(byte >= 0x61 && byte <= 0x7a) ||
-		byte === 0x2d ||
-		byte === 0x2e
-	);
-}
-
-/** Like {@link replaceBytes}, for a host: `https://www.google.com.au` is not `https://www.google.com`. */
-function replaceHost(input: Uint8Array, from: Uint8Array, to: Uint8Array): Uint8Array {
-	const chunks: Uint8Array[] = [];
-	let cursor = 0;
-	for (let found = indexOfBytes(input, from, 0); found !== -1;) {
-		const end = found + from.length;
-		if (!continuesHost(input[end])) {
-			chunks.push(input.subarray(cursor, found), to);
-			cursor = end;
-		}
-		found = indexOfBytes(input, from, end);
-	}
-	if (cursor === 0) return input;
-	chunks.push(input.subarray(cursor));
-	return concatBytes(chunks);
-}
-
 /**
  * Points a served script at this site. `https://www.googletagmanager.com` becomes
  * `${origin}${prefix}` and the bare host in the container blob becomes `${host}${prefix}`, so
- * dependencies and the gateway health check load first-party too. Every Google measurement host
- * in `external.hosts` becomes `${origin}${external.prefix}/<google host>`, in both shapes the
- * scripts write it: a full `https://<host>` URL, and the bare quoted host they prepend
- * `https://` to. The escaped `googletagmanager\.com` the container uses for its own hostname
- * check, and the hostname patterns, stay untouched.
+ * dependencies and the gateway health check load first-party too. The escaped
+ * `googletagmanager\.com` the container uses for its own hostname check stays untouched, and so
+ * does every other Google host: the scripts also send those names as data.
  */
 export function rewriteGtmHosts(
 	source: Uint8Array,
 	site: { origin: string; host: string; prefix: string },
-	external?: { prefix: string; hosts: readonly string[] },
 ): Uint8Array {
-	let output = replaceBytes(
-		source,
-		encoder.encode("https://www.googletagmanager.com"),
-		encoder.encode(`${site.origin}${site.prefix}`),
-	);
-	output = replaceBytes(
-		output,
+	return replaceBytes(
+		replaceBytes(
+			source,
+			encoder.encode("https://www.googletagmanager.com"),
+			encoder.encode(`${site.origin}${site.prefix}`),
+		),
 		encoder.encode("www.googletagmanager.com"),
 		encoder.encode(`${site.host}${site.prefix}`),
 	);
-	for (const google of external?.hosts ?? []) {
-		output = replaceHost(
-			output,
-			encoder.encode(`https://${google}`),
-			encoder.encode(`${site.origin}${external!.prefix}/${google}`),
-		);
-		output = replaceBytes(
-			output,
-			encoder.encode(`"${google}"`),
-			encoder.encode(`"${site.host}${external!.prefix}/${google}"`),
-		);
-	}
-	return output;
 }
 
 export function isJavaScript(response: Response): boolean {
@@ -240,6 +194,31 @@ export function gatewayHeaders(request: Request, clientIp: string | undefined): 
 		);
 	}
 	return headers;
+}
+
+/** Whether an answer is a page a browser would render, which measurement never needs. */
+function isDocument(response: Response): boolean {
+	return /html|xml|svg|pdf/.test(response.headers.get("content-type")?.toLowerCase() ?? "");
+}
+
+/**
+ * An upstream answer passed on unread. A page loses its body, and one that succeeded becomes a
+ * `502`, so nothing the upstream says is ever rendered on the site's origin. The length and the
+ * encoding describe the bytes on the wire, which Node's `fetch` has already decompressed.
+ */
+export function relayResponse(response: Response): Response {
+	const headers = new Headers(response.headers);
+	headers.delete("content-encoding");
+	headers.delete("content-length");
+	if (isDocument(response)) {
+		headers.delete("content-type");
+		return new Response(null, { status: response.ok ? 502 : response.status, headers });
+	}
+	return new Response(response.body, {
+		status: response.status,
+		statusText: response.statusText,
+		headers,
+	});
 }
 
 /**

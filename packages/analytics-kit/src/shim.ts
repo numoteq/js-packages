@@ -1,10 +1,10 @@
-import { EXTERNAL_PREFIX, GATEWAY_PREFIX, SGTM_PREFIX } from "./paths.js";
+import { GATEWAY_PREFIX, SGTM_PREFIX } from "./paths.js";
 
 /**
- * The shim prepended to `gtm.js`. It encodes every same-origin request under the sGTM, the
- * gateway or the external prefix, through the channels gtm.js and gtag.js send with: `fetch`,
- * `sendBeacon` and the `src` of script and image elements. The service worker iframe under the sGTM prefix is never loaded, in this
- * window or any same-origin frame, so gtag sends from the page without a failed request.
+ * The shim prepended to `gtm.js`. It encodes every same-origin request under the sGTM or the
+ * gateway prefix, through the channels gtm.js and gtag.js send with: `fetch`, `sendBeacon` and the
+ * `src` of script and image elements. The service worker iframe under a prefix is never loaded, in
+ * this window or any same-origin frame, so gtag sends from the page without a failed request.
  *
  * The token encoding is a copy of `encodeToken` in `codec.ts`; the tests round-trip both.
  * `window` is the only free identifier, so tests can run the shim against a fake window.
@@ -14,7 +14,7 @@ export function shimSource(encodedPrefix: string): string {
 	if (window.__analyticsShim) return;
 	window.__analyticsShim = true;
 
-	var PREFIXES = ${JSON.stringify([`${SGTM_PREFIX}/`, `${GATEWAY_PREFIX}/`, `${EXTERNAL_PREFIX}/`])};
+	var PREFIXES = ${JSON.stringify([`${SGTM_PREFIX}/`, `${GATEWAY_PREFIX}/`])};
 	var ENCODED = ${JSON.stringify(encodedPrefix)};
 
 	function ours(value) {

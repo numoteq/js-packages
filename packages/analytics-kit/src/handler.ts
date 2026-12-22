@@ -1,14 +1,11 @@
 import { Context, Duration, Effect, Layer, Option, Schedule, Schema } from "effect";
 
-import { decodeToken, encodeToken } from "./codec.js";
+import { decodeToken } from "./codec.js";
 import { ProxyConfig } from "./config.js";
 import { consentOfHit, expireUnconsentedCookies } from "./cookies.js";
 import {
 	encodedPrefix,
-	EXTERNAL_PREFIX,
-	externalUrlOf,
 	GATEWAY_PREFIX,
-	GOOGLE_HOSTS,
 	gatewayHost,
 	gatewayPathOf,
 	loaderPath,
@@ -21,6 +18,7 @@ import {
 	rebuildResponse,
 	gatewayHeaders,
 	geoOf,
+	relayResponse,
 	rewriteGtmHosts,
 	upstreamHeaders,
 } from "./rewrite.js";
@@ -39,7 +37,7 @@ export class UpstreamUnavailable extends Schema.TaggedError<UpstreamUnavailable>
 	{ reason: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {}
 
-/** The encoded path segment is not a token the shim issued, or not a path under the sGTM prefix. */
+/** Not a request the shim could have sent: a bad token, a path it never encodes, or a navigation. */
 export class InvalidToken extends Schema.TaggedError<InvalidToken>()("InvalidToken", {}) {}
 
 /** sGTM, reached through a binding or a base URL. */
@@ -67,10 +65,9 @@ export class Sgtm extends Context.Service<Sgtm, { readonly client: Option.Option
 }
 
 /**
- * Google over HTTPS: the tag gateway for advertisers (`https://<gtm-id>.fps.goog`), which serves
- * the container in gateway mode and takes the requests built under the gateway prefix, and the
- * Google measurement hosts the gateway does not route. An optional override routes both to
- * `<base>/<original host><path>` (for tests and labs).
+ * Google's tag gateway for advertisers (`https://<gtm-id>.fps.goog`), which serves the container in
+ * gateway mode and takes the requests built under the gateway prefix. An optional override routes
+ * it to `<base>/<original host><path>` (for tests and labs).
  */
 export class Gateway extends Context.Service<
 	Gateway,
@@ -127,7 +124,7 @@ export type Route = "loader" | "encoded" | "denied";
 export function routeOf(url: URL): Route | null {
 	if (url.pathname === loaderPath(url.host)) return "loader";
 	if (url.pathname.startsWith(encodedPrefix(url.host))) return "encoded";
-	for (const prefix of [SGTM_PREFIX, GATEWAY_PREFIX, EXTERNAL_PREFIX]) {
+	for (const prefix of [SGTM_PREFIX, GATEWAY_PREFIX]) {
 		if (url.pathname === prefix || url.pathname.startsWith(`${prefix}/`)) return "denied";
 	}
 	return null;
@@ -135,35 +132,22 @@ export function routeOf(url: URL): Route | null {
 
 const empty = (status: number) => new Response(null, { status });
 
-/** Longest first, so a host is never rewritten inside a longer one that contains it. */
-const GOOGLE_HOST_NAMES = Object.keys(GOOGLE_HOSTS).toSorted((a, b) => b.length - a.length);
+/** Where a browser renders the answer as a page. The shim never sends such a request. */
+const DOCUMENT_DESTINATIONS = new Set([
+	"document",
+	"embed",
+	"fencedframe",
+	"frame",
+	"iframe",
+	"object",
+]);
 
-/**
- * A Google host's answer as the browser may see it on the site: its cookies belong to Google's
- * domains and are dropped, and a redirect to another allowed Google URL stays first-party, encoded
- * like every other request.
- */
-function externalAnswer(answer: Response, site: URL): Response {
-	const headers = new Headers(answer.headers);
-	headers.delete("set-cookie");
-	const location = answer.headers.get("location");
-	if (location !== null) {
-		try {
-			const next = new URL(location, "https://invalid.invalid");
-			const target = `${EXTERNAL_PREFIX}/${next.host}${next.pathname}${next.search}`;
-			if (externalUrlOf(target) !== null) {
-				const token = encodeToken(target, crypto.getRandomValues(new Uint8Array(4)));
-				headers.set("location", `${site.origin}${encodedPrefix(site.host)}${token}`);
-			}
-		} catch {
-			// An unparsable location passes as it is.
-		}
-	}
-	return new Response(answer.body, {
-		status: answer.status,
-		statusText: answer.statusText,
-		headers,
-	});
+/** Whether somebody opened the URL, or framed it, instead of the container requesting it. */
+function isNavigation(request: Request): boolean {
+	return (
+		request.headers.get("sec-fetch-mode") === "navigate" ||
+		DOCUMENT_DESTINATIONS.has(request.headers.get("sec-fetch-dest") ?? "")
+	);
 }
 
 /** Without sGTM the loader is an empty script, so pages load quietly. */
@@ -196,11 +180,11 @@ const rewriteScript = (
 	readBody(response).pipe(
 		Effect.map((bytes) => {
 			const url = new URL(request.url);
-			const body = rewriteGtmHosts(
-				bytes,
-				{ origin: url.origin, host: url.host, prefix: GATEWAY_PREFIX },
-				{ prefix: EXTERNAL_PREFIX, hosts: GOOGLE_HOST_NAMES },
-			);
+			const body = rewriteGtmHosts(bytes, {
+				origin: url.origin,
+				host: url.host,
+				prefix: GATEWAY_PREFIX,
+			});
 			if (options.shim === undefined) return rebuildResponse(response, body);
 			return rebuildResponse(response, concatBytes([encoder.encode(options.shim), body]), {
 				"content-type": "application/javascript; charset=utf-8",
@@ -257,7 +241,7 @@ const serveLoader = Effect.fn("analytics.loader")(function* (
 					(response) => new UpstreamUnavailable({ reason: `HTTP ${response.status}` }),
 				),
 			);
-		if (!answer.ok || !isJavaScript(answer)) return answer;
+		if (!answer.ok || !isJavaScript(answer)) return relayResponse(answer);
 		return yield* rewriteScript(request, answer, {
 			shim: renderShim(encodedPrefix(url.host)),
 			cache: cacheable,
@@ -280,16 +264,14 @@ const forwardEncoded = Effect.fn("analytics.forward")(function* (
 	request: Request,
 	clientIp: string | undefined,
 ) {
+	if (isNavigation(request)) return yield* new InvalidToken();
 	const url = new URL(request.url);
 	const target = decodeToken(url.pathname.slice(encodedPrefix(url.host).length));
 	if (target === null) return yield* new InvalidToken();
 
 	const sgtmPath = sgtmPathOf(target);
 	const gatewayPath = sgtmPath === null ? gatewayPathOf(target) : null;
-	const externalUrl = sgtmPath === null && gatewayPath === null ? externalUrlOf(target) : null;
-	if (sgtmPath === null && gatewayPath === null && externalUrl === null) {
-		return yield* new InvalidToken();
-	}
+	if (sgtmPath === null && gatewayPath === null) return yield* new InvalidToken();
 
 	const { gtmId } = yield* ProxyConfig;
 	const gateway = yield* Gateway;
@@ -308,19 +290,6 @@ const forwardEncoded = Effect.fn("analytics.forward")(function* (
 
 	return yield* Effect.gen(function* () {
 		const init = { method: request.method, body: body ?? null, redirect: "manual" as const };
-		if (externalUrl !== null) {
-			// Google's own hosts get no cookies of the site; they never did before the proxy either.
-			const headers = gatewayHeaders(request, clientIp);
-			headers.delete("cookie");
-			const answer = yield* gateway.fetch(
-				externalUrl.host,
-				`${externalUrl.pathname}${externalUrl.search}`,
-				{ ...init, headers },
-			);
-			const response =
-				answer.ok && isJavaScript(answer) ? yield* rewriteScript(request, answer) : answer;
-			return externalAnswer(response, url);
-		}
 		const answer =
 			sgtmPath !== null
 				? yield* upstream.fetch(sgtmPath, {
@@ -333,7 +302,9 @@ const forwardEncoded = Effect.fn("analytics.forward")(function* (
 					});
 		// Scripts the container loads itself, such as gtag.js, need their hosts rewritten too.
 		const response =
-			answer.ok && isJavaScript(answer) ? yield* rewriteScript(request, answer) : answer;
+			answer.ok && isJavaScript(answer)
+				? yield* rewriteScript(request, answer)
+				: relayResponse(answer);
 		return expireUnconsentedCookies(response, request, consent);
 	}).pipe(timeout(REQUEST_TIMEOUT));
 });

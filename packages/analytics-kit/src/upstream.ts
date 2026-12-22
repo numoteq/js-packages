@@ -31,8 +31,8 @@ export function callUpstream(
 }
 
 /**
- * One request to a Google host (the tag gateway or an allowlisted `/_gext` host). Without
- * `target`, goes directly to `https://<host><path>`. With a base URL, goes to
+ * One request to the container's tag gateway host. Without `target`, goes directly to
+ * `https://<host><path>`. With a base URL, goes to
  * `<base>/<host><path>` (preserving any path prefix on `<base>`). With a binding, goes to
  * `http://analytics.internal/<host><path>`.
  */

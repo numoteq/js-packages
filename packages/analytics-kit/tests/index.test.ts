@@ -41,7 +41,7 @@ describe("createProxyHandler", () => {
 		expect(await handler(new Request(`${origin}/blog`))).toBeNull();
 	});
 
-	it("routes gateway and /_gext requests through the google base URL override", async () => {
+	it("routes gateway requests through the google base URL override", async () => {
 		const handler = createProxyHandler({
 			gtmId: GTM_ID,
 			sgtm,
@@ -57,22 +57,13 @@ describe("createProxyHandler", () => {
 		);
 		expect(gtgResponse!.status).toBe(200);
 
-		const gextResponse = await handler(
-			new Request(encoded("/_gext/pagead2.googlesyndication.com/ccm/collect?en=page_view")),
-		);
-		expect(gextResponse!.status).toBe(200);
-
-		const blocked = await handler(new Request(encoded("/_gext/evil.example/ccm/collect")));
-		expect(blocked!.status).toBe(400);
-
 		expect(gatewayCalls).toEqual([
 			`http://localhost:4002/google/gtm-ntq37t97.fps.goog/_gtg/gtm.js?id=${GTM_ID}`,
 			"http://localhost:4002/google/gtm-ntq37t97.fps.goog/_gtg/gs/ccm/collect?en=page_view&tid=AW-1",
-			"http://localhost:4002/google/pagead2.googlesyndication.com/ccm/collect?en=page_view",
 		]);
 	});
 
-	it("routes gateway and /_gext requests through a google binding override", async () => {
+	it("routes gateway requests through a google binding override", async () => {
 		const calls: string[] = [];
 		const handler = createProxyHandler({
 			gtmId: GTM_ID,
@@ -86,12 +77,10 @@ describe("createProxyHandler", () => {
 		});
 
 		expect((await handler(new Request(loader)))!.status).toBe(200);
-		expect(
-			(await handler(new Request(encoded("/_gext/www.google.com/ccm/collect?en=view"))))!.status,
-		).toBe(200);
+		expect((await handler(new Request(encoded("/_gtg/gs/ccm/collect?en=view"))))!.status).toBe(200);
 		expect(calls).toEqual([
 			`http://analytics.internal/gtm-ntq37t97.fps.goog/_gtg/gtm.js?id=${GTM_ID}`,
-			"http://analytics.internal/www.google.com/ccm/collect?en=view",
+			"http://analytics.internal/gtm-ntq37t97.fps.goog/_gtg/gs/ccm/collect?en=view",
 		]);
 		expect(gatewayCalls).toEqual([]);
 	});
@@ -105,9 +94,7 @@ describe("createProxyHandler", () => {
 		});
 
 		expect((await handler(new Request(loader)))!.status).toBe(502);
-		expect((await handler(new Request(encoded("/_gext/www.google.com/ccm/collect"))))!.status).toBe(
-			502,
-		);
+		expect((await handler(new Request(encoded("/_gtg/gs/ccm/collect"))))!.status).toBe(502);
 		expect(gatewayCalls).toEqual([]);
 		expect(log).toHaveBeenCalledTimes(3);
 		expect(String(log.mock.calls[0]![0])).toContain("google is invalid");

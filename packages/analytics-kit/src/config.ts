@@ -15,9 +15,8 @@ export interface AnalyticsOptions {
 	/** Server-side GTM: a Workers VPC or service binding, or a base URL. */
 	readonly sgtm?: UpstreamInput | undefined;
 	/**
-	 * Base URL (or binding) that replaces Google for the tag gateway and the `/_gext` hosts; for
-	 * tests and labs. Requests go to `<base>/<original host><path>`. When omitted, requests go to
-	 * `https://<original host><path>`.
+	 * Base URL (or binding) that replaces Google's tag gateway; for tests and labs. Requests go to
+	 * `<base>/<gateway host><path>`. When omitted, requests go to `https://<gateway host><path>`.
 	 */
 	readonly google?: UpstreamInput | undefined;
 }
@@ -57,7 +56,7 @@ export function resolveOptions(options: AnalyticsOptions): ResolvedOptions {
 		GoogleUpstream,
 		options.google,
 		"google",
-		"gateway and /_gext requests fail with 502",
+		"gateway requests fail with 502",
 	);
 
 	return {

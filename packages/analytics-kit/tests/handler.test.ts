@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import { Effect, Fiber, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
 
-import { decodeToken, encodeToken } from "../src/codec.js";
+import { encodeToken } from "../src/codec.js";
 import { type AnalyticsOptions, ProxyConfig, resolveOptions } from "../src/config.js";
 import { Gateway, handle, ResponseCache, routeOf, Sgtm } from "../src/handler.js";
 import { encodedPrefix, loaderPath } from "../src/paths.js";
@@ -58,6 +58,12 @@ function memoryCache() {
 
 const script = (body = CONTAINER, headers: Record<string, string> = {}) =>
 	new Response(body, { headers: { "content-type": "application/javascript", ...headers } });
+
+const page = (status = 200) =>
+	new Response("<script>alert(1)</script>", {
+		status,
+		headers: { "content-type": "text/html; charset=utf-8" },
+	});
 
 interface Setup {
 	readonly gtmId?: string | undefined;
@@ -154,7 +160,7 @@ describe("handle", () => {
 				expect(headers.get("host")).toBeNull();
 				expect(body.startsWith("(function (window) {")).toBe(true);
 				expect(body).toContain(JSON.stringify(encodedPath));
-				expect(body).toContain(`var PREFIXES = ["/_sgtm/","/_gtg/","/_gext/"]`);
+				expect(body).toContain(`var PREFIXES = ["/_sgtm/","/_gtg/"]`);
 				expect(body).toContain('var h="https://site.example/_gtg/gtag/js"');
 				expect(body).toContain('"21":"site.example/_gtg"');
 				expect(body).not.toContain("googletagmanager.com");
@@ -163,26 +169,15 @@ describe("handle", () => {
 			}),
 		);
 
-		it.effect("points Google measurement hosts in the container at the site", () =>
+		it.effect("leaves every other Google host in the container alone", () =>
 			Effect.gen(function* () {
-				const fake = upstream(() =>
-					script(
-						'ok("www.google.com","/ccm/collect");ok("pagead2.googlesyndication.com","/ccm/collect","/gs");' +
-							'f("https://stats.g.doubleclick.net/g/collect");b("connect.pagead2.googlesyndication.com");' +
-							'g("https://www.google.com.au/x");h("google.com");',
-					),
-				);
+				const hosts =
+					'ok("www.google.com","/ccm/collect");f("https://stats.g.doubleclick.net/g/collect");' +
+					'hn:"www.googleadservices.com"';
+				const fake = upstream(() => script(hosts));
 				const response = Option.getOrThrow(yield* run(new Request(`${origin}${loader}`), fake));
-				const body = yield* Effect.promise(() => response.text());
 
-				expect(body).toContain('ok("site.example/_gext/www.google.com","/ccm/collect")');
-				expect(body).toContain(
-					'ok("site.example/_gext/pagead2.googlesyndication.com","/ccm/collect","/gs")',
-				);
-				expect(body).toContain('f("https://site.example/_gext/stats.g.doubleclick.net/g/collect")');
-				expect(body).toContain('b("site.example/_gext/connect.pagead2.googlesyndication.com")');
-				expect(body).toContain('h("google.com")');
-				expect(body).toContain('g("https://www.google.com.au/x")');
+				expect(yield* Effect.promise(() => response.text())).toContain(hosts);
 			}),
 		);
 
@@ -261,6 +256,15 @@ describe("handle", () => {
 				expect(status(yield* run(new Request(`${origin}${loader}`), fake, cache))).toBe(400);
 				expect(fake.calls).toHaveLength(1);
 				expect(cache.entries.size).toBe(0);
+			}),
+		);
+
+		it.effect("answers an error page with its status alone", () =>
+			Effect.gen(function* () {
+				const fake = upstream(() => page(404));
+				const response = Option.getOrThrow(yield* run(new Request(`${origin}${loader}`), fake));
+				expect(response.status).toBe(404);
+				expect(yield* Effect.promise(() => response.text())).toBe("");
 			}),
 		);
 
@@ -344,14 +348,128 @@ describe("handle", () => {
 			}),
 		);
 
+		it.effect("refuses every sGTM path but the Google tag's own", () =>
+			Effect.gen(function* () {
+				const fake = upstream(() => script());
+				for (const target of [
+					"/_sgtm/data",
+					"/_sgtm/data?v=2",
+					"/_sgtm/g/collect/../../data",
+					"/_sgtm/gtm/debug",
+					"/_sgtm/gtag/js?id=G-X",
+					"/_sgtm/",
+				]) {
+					expect({
+						target,
+						status: status(yield* run(new Request(encoded(target)), fake)),
+					}).toEqual({
+						target,
+						status: 400,
+					});
+				}
+				expect(fake.calls).toHaveLength(0);
+			}),
+		);
+
+		it.effect("refuses other Google hosts", () =>
+			Effect.gen(function* () {
+				const fake = upstream(() => page());
+				for (const target of [
+					"/_gext/googleads.g.doubleclick.net/sadbundle/1/index.html",
+					"/_gext/googleads.g.doubleclick.net/pcs/click?adurl=https://evil.example/",
+					"/_gext/www.google.com/ccm/collect",
+				]) {
+					expect(status(yield* run(new Request(encoded(target)), fake))).toBe(400);
+				}
+				expect(fake.calls).toHaveLength(0);
+			}),
+		);
+
+		it.effect("refuses to be opened as a page or in a frame", () =>
+			Effect.gen(function* () {
+				const fake = upstream(() => script());
+				for (const headers of [
+					{ "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" },
+					{ "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe" },
+					{ "sec-fetch-dest": "object" },
+				] as Record<string, string>[]) {
+					const request = new Request(encoded("/_gtg/gs/ccm/collect"));
+					// A browser sets these itself; `new Request(url, { headers })` may refuse them.
+					const spoofed = new Proxy(request, {
+						get: (target, key) =>
+							key === "headers" ? new Headers(headers) : Reflect.get(target, key, target),
+					});
+					expect(status(yield* run(spoofed, fake))).toBe(400);
+				}
+				expect(fake.calls).toHaveLength(0);
+			}),
+		);
+
+		it.effect("passes a redirect on without its body", () =>
+			Effect.gen(function* () {
+				const location = "https://www.google.cz/pagead/1p-user-list/1";
+				const fake = upstream(
+					() =>
+						new Response("<a>moved</a>", {
+							status: 302,
+							headers: { "content-type": "text/html", location },
+						}),
+				);
+				const response = Option.getOrThrow(
+					yield* run(new Request(encoded("/_gtg/gs/ccm/collect")), fake),
+				);
+				expect([response.status, response.headers.get("location")]).toEqual([302, location]);
+				expect(yield* Effect.promise(() => response.text())).toBe("");
+			}),
+		);
+
+		it.effect("never answers with a page, only with its status", () =>
+			Effect.gen(function* () {
+				for (const [upstreamStatus, expected] of [
+					[200, 502],
+					[404, 404],
+				] as const) {
+					const fake = upstream(() => page(upstreamStatus));
+					const response = Option.getOrThrow(
+						yield* run(new Request(encoded("/_gtg/gs/ccm/collect")), fake),
+					);
+					expect(response.status).toBe(expected);
+					expect(response.headers.get("content-type")).toBeNull();
+					expect(yield* Effect.promise(() => response.text())).toBe("");
+				}
+			}),
+		);
+
+		it.effect("drops the encoding and the length of a body the runtime has decompressed", () =>
+			Effect.gen(function* () {
+				const fake = upstream(
+					() =>
+						new Response('{"ok":true}', {
+							headers: {
+								"content-type": "application/json",
+								"content-encoding": "gzip",
+								"content-length": "42",
+							},
+						}),
+				);
+				const response = Option.getOrThrow(
+					yield* run(new Request(encoded("/_gtg/gs/ccm/collect")), fake),
+				);
+				expect(Object.fromEntries(response.headers)).toEqual({
+					"content-type": "application/json",
+				});
+				expect(yield* Effect.promise(() => response.text())).toBe('{"ok":true}');
+			}),
+		);
+
 		it.effect("rewrites hosts in scripts the container loads itself", () =>
 			Effect.gen(function* () {
 				const fake = upstream(() => script());
 				const response = Option.getOrThrow(
-					yield* run(new Request(encoded("/_sgtm/gtag/js?id=G-X")), fake),
+					yield* run(new Request(encoded("/_gtg/gtag/js?id=G-X")), fake),
 				);
 				const body = yield* Effect.promise(() => response.text());
-				expect(fake.calls[0]!.path).toBe("/gtag/js?id=G-X");
+				expect(fake.calls[0]!.path).toBe("/_gtg/gtag/js?id=G-X");
 				expect(body).toBe(
 					CONTAINER.replaceAll("https://www.googletagmanager.com", `${origin}/_gtg`).replaceAll(
 						"www.googletagmanager.com",
@@ -386,67 +504,6 @@ describe("handle", () => {
 				expect(headers.get("cookie")).toBe("_gcl_aw=1");
 				expect(headers.get("x-forwarded-for")).toBe("203.0.113.9");
 				expect(headers.get("x-forwarded-country")).toBe("CZ");
-			}),
-		);
-
-		it.effect(
-			"forwards an allowed Google host without the site's cookies and keeps redirects encoded",
-			() =>
-				Effect.gen(function* () {
-					const google = upstream(
-						() =>
-							new Response(null, {
-								status: 302,
-								headers: {
-									location:
-										"https://googleads.g.doubleclick.net/pagead/viewthroughconversion/1?x=1",
-									"set-cookie": "IDE=1; Domain=.doubleclick.net",
-								},
-							}),
-					);
-					const request = new Request(
-						encoded("/_gext/www.google.com/ccm/collect?en=page_view&tid=AW-1"),
-						{ headers: { "cf-connecting-ip": "203.0.113.9", cookie: "_gcl_aw=1" } },
-					);
-
-					const response = Option.getOrThrow(
-						yield* runWith(request, {
-							gtmId: GTM_ID,
-							sgtm: upstream(() => script()),
-							gateway: google,
-						}),
-					);
-
-					const [call] = google.calls;
-					const headers = new Headers(call!.request.headers);
-					expect([call!.host, call!.path]).toEqual([
-						"www.google.com",
-						"/ccm/collect?en=page_view&tid=AW-1",
-					]);
-					expect(headers.get("cookie")).toBeNull();
-					expect(headers.get("x-forwarded-for")).toBe("203.0.113.9");
-					expect(response.status).toBe(302);
-					expect(response.headers.getSetCookie()).toEqual([]);
-					const location = new URL(response.headers.get("location")!);
-					expect(location.origin).toBe(origin);
-					expect(decodeToken(location.pathname.slice(encodedPath.length))).toBe(
-						"/_gext/googleads.g.doubleclick.net/pagead/viewthroughconversion/1?x=1",
-					);
-				}),
-		);
-
-		it.effect("refuses Google hosts and paths outside the allowlist", () =>
-			Effect.gen(function* () {
-				const fake = upstream(() => script());
-				for (const target of [
-					"/_gext/evil.example/ccm/collect",
-					"/_gext/www.google.com/search?q=x",
-					"/_gext/www.google.com//evil.example/x",
-					"/_gext/accounts.google.com/",
-				]) {
-					expect(status(yield* run(new Request(encoded(target)), fake))).toBe(400);
-				}
-				expect(fake.calls).toHaveLength(0);
 			}),
 		);
 
@@ -615,7 +672,7 @@ describe("handle", () => {
 			}
 		});
 
-		it.effect("strips a trailing slash on the google base URL and keeps allowlist checks", () =>
+		it.effect("strips a trailing slash on the google base URL", () =>
 			Effect.gen(function* () {
 				const seen: string[] = [];
 				vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
@@ -627,9 +684,7 @@ describe("handle", () => {
 					sgtm: "http://localhost:4002",
 					google: "http://localhost:4002/google/",
 				});
-				const res = yield* handle(
-					new Request(encoded("/_gext/googleads.g.doubleclick.net/pagead/viewthroughconversion/1")),
-				).pipe(
+				const res = yield* handle(new Request(encoded("/_gtg/gs/ccm/collect"))).pipe(
 					Effect.provide(
 						Layer.mergeAll(
 							ProxyConfig.layer(resolved),
@@ -641,7 +696,7 @@ describe("handle", () => {
 				);
 				expect(status(res)).toBe(204);
 				expect(seen).toEqual([
-					"http://localhost:4002/google/googleads.g.doubleclick.net/pagead/viewthroughconversion/1",
+					"http://localhost:4002/google/gtm-ntq37t97.fps.goog/_gtg/gs/ccm/collect",
 				]);
 			}),
 		);

@@ -11,9 +11,8 @@ export interface AnalyticsAstroOptions {
 	/** Workers VPC or service binding that reaches sGTM. Default `SGTM_UPSTREAM`. */
 	readonly sgtmBinding?: string;
 	/**
-	 * Worker var with a base URL (or binding) that replaces Google for the tag gateway and `/_gext`
-	 * hosts; for tests and labs. Default `ANALYTICS_GOOGLE_UPSTREAM`. Empty or unset uses real
-	 * Google.
+	 * Worker var with a base URL (or binding) that replaces Google's tag gateway; for tests and
+	 * labs. Default `ANALYTICS_GOOGLE_UPSTREAM`. Empty or unset uses real Google.
 	 */
 	readonly googleVar?: string;
 	readonly serverEvents?: ServerEventsAstroOptions;

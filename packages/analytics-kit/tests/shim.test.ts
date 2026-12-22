@@ -78,38 +78,36 @@ const sgtmHit = "/_sgtm/g/collect?v=2&tid=G-WSNXXNBYV7&en=page_view";
 const secondHit = "/_sgtm/g/collect?v=2&tid=G-WSNXXNBYV7&en=scroll";
 
 describe("shim", () => {
-	it("encodes fetch, sendBeacon, script and image requests under the sGTM prefix", async () => {
+	it("encodes fetch, sendBeacon, script and image requests", async () => {
 		const { window, sent, create } = install();
 
 		await (window["fetch"] as (input: unknown) => Promise<Response>)(`${origin}${sgtmHit}`);
 		await (window["fetch"] as (input: unknown) => Promise<Response>)(new URL(sgtmHit, origin));
 		(window["navigator"] as { sendBeacon: (url: string) => boolean }).sendBeacon(secondHit);
-		create("HTMLScriptElement").src = "/_sgtm/gtag/js?id=G-WSNXXNBYV7";
+		create("HTMLScriptElement").src = "/_gtg/gtag/js?id=G-WSNXXNBYV7";
 		create("HTMLImageElement").src = `${origin}${secondHit}`;
 
 		expect(sent.map(decoded)).toEqual([
 			sgtmHit,
 			sgtmHit,
 			secondHit,
-			"/_sgtm/gtag/js?id=G-WSNXXNBYV7",
+			"/_gtg/gtag/js?id=G-WSNXXNBYV7",
 			secondHit,
 		]);
 		for (const value of sent) {
-			expect(String(value)).not.toContain("/_sgtm");
+			expect(String(value)).not.toMatch(/_sgtm|_gtg/);
 			expect(String(value)).not.toContain("collect");
 		}
 	});
 
-	it("encodes requests under the gateway and the external prefix the same way", async () => {
+	it("encodes requests under the gateway prefix the same way", async () => {
 		const { window, sent, create } = install();
 		const adsHit = "/_gtg/gs/ccm/collect?en=page_view&tid=AW-18110758863";
-		const googleHit = "/_gext/www.google.com/ccm/collect?en=page_view&tid=AW-18110758863";
 
 		await (window["fetch"] as (input: unknown) => Promise<Response>)(`${origin}${adsHit}`);
 		create("HTMLImageElement").src = adsHit;
-		create("HTMLImageElement").src = `${origin}${googleHit}`;
 
-		expect(sent.map(decoded)).toEqual([adsHit, adsHit, googleHit]);
+		expect(sent.map(decoded)).toEqual([adsHit, adsHit]);
 		for (const value of sent) {
 			expect(String(value)).not.toContain("/_gtg");
 			expect(String(value)).not.toContain("ccm");
@@ -127,6 +125,7 @@ describe("shim", () => {
 		const { sent, create } = install();
 		const untouched = [
 			"https://www.google-analytics.com/g/collect?v=2",
+			"https://www.google.com/ccm/collect?tid=AW-1",
 			"https://other.example/_sgtm/g/collect",
 			"/api/contact",
 			"/_sgtm",
@@ -159,12 +158,12 @@ describe("shim", () => {
 	it("encodes TrustedScriptURL values and falls back where Trusted Types reject strings", () => {
 		const plain = install();
 		plain.create("HTMLScriptElement").src = new FakeTrustedScriptURL(
-			`${origin}/_sgtm/gtag/js?id=G-X`,
+			`${origin}/_gtg/gtag/js?id=G-X`,
 		);
-		expect(decoded(plain.sent[0])).toBe("/_sgtm/gtag/js?id=G-X");
+		expect(decoded(plain.sent[0])).toBe("/_gtg/gtag/js?id=G-X");
 
 		const enforced = install({ trustedTypes: true });
-		const original = new FakeTrustedScriptURL(`${origin}/_sgtm/gtag/js?id=G-X`);
+		const original = new FakeTrustedScriptURL(`${origin}/_gtg/gtag/js?id=G-X`);
 		enforced.create("HTMLScriptElement").src = original;
 		expect(enforced.sent).toEqual([original]);
 	});
