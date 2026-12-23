@@ -5,6 +5,7 @@ Server pieces for [EmDash](https://emdashcms.com) sites on Astro and Cloudflare 
 - `@numoteq/emdash-kit/social-image`: the image a share of a page shows, drawn by [Takumi](https://takumi.kane.tw) from the site's own card component, stylesheet and fonts, behind a signed URL.
 - `@numoteq/emdash-kit/favicon`: every icon a site needs, drawn from the favicon in the admin (Settings > General).
 - `@numoteq/emdash-kit/file-block`: the `file` block of the rich text editor, a document picked from the Media Library to download.
+- `@numoteq/emdash-kit/images`: a limit on the sizes the site's images exist in, and so on what Cloudflare Images bills.
 - `@numoteq/emdash-kit/video`: YouTube and Vimeo embeds that load nothing from those services before the visitor plays the video.
 
 The design stays with the site: the card is the site's own JSX with its own classes and the data it reads itself, and files and videos are rendered by the site's own components.
@@ -158,6 +159,28 @@ const { title, file } = Astro.props.node as FileBlock;
 - **No query on the page.** Every save writes the picked file's name, address and size into the block, in rich text fields and in the rich text of page blocks. It cannot go stale: EmDash replaces only images, a new version of a document is a new file.
 - **Uploads.** EmDash decides what may be uploaded; EmDash 1.7 takes PDF but not Word, Excel or ZIP.
 - **Usage.** EmDash's media usage tracking does not see plugin blocks, so the library does not list the entry as a use of the file.
+
+## Images
+
+Cloudflare bills every size of every image once a month, format and quality aside, and EmDash's image endpoint makes whatever size a URL asks for. `images()` leaves five widths, 480, 800, 1200, 1600 and 2560 px, both on the site's pages and at the endpoint:
+
+```js
+// astro.config.mjs
+import { images } from "@numoteq/emdash-kit/images";
+
+integrations: [emdash({ /* … */ }), images()],
+```
+
+It goes after `emdash()` and needs the Cloudflare adapter's default `imageService`; the build fails otherwise. There is nothing to set, no key and no change to the `<Image>` components.
+
+- Every `<Image>` prints only these widths, each rounded up to the next one. The `width` and `height` attributes stay as the page set them.
+- The endpoint makes only these widths. Any other size, from an old link, the admin or a stranger, gets a permanent redirect to the width that covers it. An image therefore costs at most five transformations a month, whatever anyone requests. The images are those of the Media Library and the site's own files; a host the site adds to Astro's `image.domains` or `image.remotePatterns` brings all of its images.
+- An original narrower than the width is never enlarged.
+
+Two things to check on a site before turning it on:
+
+- **Crops belong to CSS.** The endpoint always serves the whole image, so a `width` and `height` in another ratio than the original no longer crop it. Astro's layout styles (`object-fit: cover`) crop such an image; one without them needs `object-fit` of its own, or it looks stretched.
+- **An image needs a width from the page.** With both `width: auto` and `height: auto` the browser derives the size from the file, and an original narrower than the printed width comes out smaller than intended. Set the width or the height in CSS, or a `max-width` on a wrapper.
 
 ## Video
 

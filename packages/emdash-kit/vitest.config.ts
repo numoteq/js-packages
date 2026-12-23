@@ -10,9 +10,12 @@ export default defineConfig({
 		alias: {
 			"cloudflare:workers": stub("cloudflare-workers"),
 			"astro:assets": stub("astro-assets"),
+			"virtual:@numoteq/emdash-kit/emdash-image-endpoint": stub("emdash-image-endpoint"),
 		},
 	},
 	test: {
+		// Astro's image service reads `import.meta.env`, which exists only in modules Vite transforms.
+		server: { deps: { inline: ["astro"] } },
 		setupFiles: [stub("caches")],
 	},
 });
