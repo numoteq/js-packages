@@ -103,6 +103,9 @@ async function send(choice: SentChoice): Promise<boolean> {
 	const refused = response.status === 400 || response.status === 413;
 	if (refused) console.error("The server refused the record of a cookie choice:", response.status);
 	if (response.ok || refused) forget(keyOf(choice));
+	// Chromium keeps a `keepalive` request open until its answer is read, and a page with an open
+	// request never counts as idle for the tools that wait for that.
+	await response.arrayBuffer().catch(() => null);
 	return true;
 }
 

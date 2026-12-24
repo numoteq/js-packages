@@ -424,6 +424,16 @@ describe("the browser", () => {
 		expect(items).toEqual({ "visitor-choices": String(at) });
 	});
 
+	it("reads every answer, so that the browser does not keep the request open", async () => {
+		const answers = [200, 400, 503].map((status) => new Response("{}", { status }));
+		for (const answer of answers) {
+			server.mockResolvedValueOnce(answer);
+			page(undefined).onChoiceRecorded(recorded(at));
+		}
+		await settled();
+		expect(answers.map(({ bodyUsed }) => bodyUsed)).toEqual([true, true, true]);
+	});
+
 	it("sends it again on the next pages until the server has it", async () => {
 		server.mockRejectedValueOnce(new TypeError("Failed to fetch"));
 		page().onChoiceRecorded(recorded(at));
