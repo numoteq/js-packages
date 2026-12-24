@@ -12,3 +12,11 @@ interface CacheStorage {
 declare module "virtual:@numoteq/emdash-kit/emdash-image-endpoint" {
 	export const GET: import("astro").APIRoute;
 }
+
+// The site's own request handler, re-exported in its build by `pageCheckRenderer()`.
+declare module "virtual:@numoteq/emdash-kit/site" {
+	const site: {
+		fetch(request: Request, env: unknown, context: unknown): Promise<Response>;
+	};
+	export default site;
+}

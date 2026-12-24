@@ -6,6 +6,7 @@
 		"perf": "warn"
 	},
 	"rules": {
+		"no-underscore-dangle": ["warn", { "allow": ["_slug", "_type"] }],
 		"vitest/no-standalone-expect": ["error", { "additionalTestBlockFunctions": ["it.effect"] }]
 	},
 	"ignorePatterns": ["**/dist/**", "**/node_modules/**"]

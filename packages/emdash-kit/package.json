@@ -65,6 +65,18 @@
 			"types": "./dist/images/endpoint.d.mts",
 			"default": "./dist/images/endpoint.mjs"
 		},
+		"./page-check": {
+			"types": "./dist/page-check/index.d.mts",
+			"import": "./dist/page-check/index.mjs"
+		},
+		"./page-check/plugin": {
+			"types": "./dist/page-check/plugin.d.mts",
+			"import": "./dist/page-check/plugin.mjs"
+		},
+		"./page-check/middleware": {
+			"types": "./dist/page-check/middleware.d.mts",
+			"import": "./dist/page-check/middleware.mjs"
+		},
 		"./video": {
 			"types": "./dist/video.d.mts",
 			"import": "./dist/video.mjs"
@@ -78,11 +90,15 @@
 		"test": "vitest run",
 		"typecheck": "tsc --noEmit"
 	},
+	"dependencies": {
+		"htmlparser2": "12.0.0"
+	},
 	"devDependencies": {
 		"@types/react": "19.3.3",
 		"astro": "7.5.1",
 		"effect": "4.2.1",
 		"emdash": "1.7.1",
+		"kysely": "0.29.6",
 		"react": "19.3.1",
 		"takumi-js": "2.23.2",
 		"tsdown": "0.23.10",

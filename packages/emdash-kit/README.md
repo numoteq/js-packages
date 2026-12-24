@@ -6,6 +6,7 @@ Server pieces for [EmDash](https://emdashcms.com) sites on Astro and Cloudflare 
 - `@numoteq/emdash-kit/favicon`: every icon a site needs, drawn from the favicon in the admin (Settings > General).
 - `@numoteq/emdash-kit/file-block`: the `file` block of the rich text editor, a document picked from the Media Library to download.
 - `@numoteq/emdash-kit/images`: a limit on the sizes the site's images exist in, and so on what Cloudflare Images bills.
+- `@numoteq/emdash-kit/page-check`: two MCP tools for agents that edit the site: what its rich text can hold, and what a draft really shows on its page.
 - `@numoteq/emdash-kit/video`: YouTube and Vimeo embeds that load nothing from those services before the visitor plays the video.
 
 The design stays with the site: the card is the site's own JSX with its own classes and the data it reads itself, and files and videos are rendered by the site's own components.
@@ -181,6 +182,29 @@ Two things to check on a site before turning it on:
 
 - **Crops belong to CSS.** The endpoint always serves the whole image, so a `width` and `height` in another ratio than the original no longer crop it. Astro's layout styles (`object-fit: cover`) crop such an image; one without them needs `object-fit` of its own, or it looks stretched.
 - **An image needs a width from the page.** With both `width: auto` and `height: auto` the browser derives the size from the file, and an original narrower than the printed width comes out smaller than intended. Set the width or the height in CSS, or a `max-width` on a wrapper.
+
+## Page check
+
+Two read-only MCP tools for agents that edit the site through EmDash's MCP server (EmDash 1.7 or later):
+
+- `page-check__rich_text` lists what the rich text of a collection can hold, each element with the JSON to write and the fields it was seen in. It names an element only when the installed EmDash's editor or one of the site's plugins offers it, and tries it on the site's own page, in memory, before saying that it shows.
+- `page-check__draft` renders the draft of an entry as a visitor would see it once published, and lists the text, images, videos, files, embeds and links on the page. Above all it lists the stored blocks and elements that put nothing on the page, and files the Media Library does not have.
+
+```js
+// astro.config.mjs
+import { pageCheck, pageCheckRenderer } from "@numoteq/emdash-kit/page-check";
+
+integrations: [
+	emdash({ plugins: [pageCheck()] }),
+	pageCheckRenderer(), // after emdash()
+],
+```
+
+An administrator then allows the plugin's MCP tools in the admin, and again after an update that changes a tool's name, description or inputs. Until then the tools are missing from MCP.
+
+Both tools need the right to read drafts (`content:read_drafts`, contributor and up) and a token with `content:read` and `mcp:tools:page-check`. EmDash grants the general `mcp:tools` to administrators only, so the site also lists the plugin's own scope in its OAuth metadata, from which MCP clients take what to ask for. A client connected before that has to connect again.
+
+The page is rendered inside the running request, up to 24 times per call. No preview link is made, nothing is written and no cache keeps the result. The tools read HTML: they do not see colours, sizes or positions, and report what an island draws only in the browser as `not_sure`. An entry without a page of its own can be checked on another one through `page`.
 
 ## Video
 

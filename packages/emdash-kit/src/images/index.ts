@@ -1,5 +1,7 @@
 import type { AstroIntegration } from "astro";
 
+import { siteModule } from "../internal/site-module.js";
+
 const EMDASH_ENDPOINT = "@emdash-cms/cloudflare/image-endpoint";
 const VIRTUAL_ID = "virtual:@numoteq/emdash-kit/emdash-image-endpoint";
 
@@ -25,15 +27,7 @@ export function images(): AstroIntegration {
 					},
 					vite: {
 						plugins: [
-							{
-								name: "@numoteq/emdash-kit/images",
-								// Resolved from the site, which has @emdash-cms/cloudflare; the kit does not.
-								resolveId: (id) => (id === VIRTUAL_ID ? `\0${VIRTUAL_ID}` : undefined),
-								load: (id) =>
-									id === `\0${VIRTUAL_ID}`
-										? `export { GET } from ${JSON.stringify(EMDASH_ENDPOINT)};`
-										: undefined,
-							},
+							siteModule(VIRTUAL_ID, `export { GET } from ${JSON.stringify(EMDASH_ENDPOINT)};`),
 						],
 					},
 				});

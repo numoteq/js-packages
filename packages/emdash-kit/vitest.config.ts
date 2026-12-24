@@ -10,7 +10,9 @@ export default defineConfig({
 		alias: {
 			"cloudflare:workers": stub("cloudflare-workers"),
 			"astro:assets": stub("astro-assets"),
+			"emdash/runtime": stub("emdash-runtime"),
 			"virtual:@numoteq/emdash-kit/emdash-image-endpoint": stub("emdash-image-endpoint"),
+			"virtual:@numoteq/emdash-kit/site": stub("site"),
 		},
 	},
 	test: {
