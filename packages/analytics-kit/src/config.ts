@@ -46,7 +46,7 @@ export interface ResolvedOptions {
 }
 
 export class ProxyConfig extends Context.Service<ProxyConfig, ResolvedOptions>()(
-	"@numoteq/analytics-kit-kit/proxy-config",
+	"@numoteq/analytics-kit/proxy-config",
 ) {
 	static layer(options: ResolvedOptions): Layer.Layer<ProxyConfig> {
 		return Layer.succeed(ProxyConfig, options);

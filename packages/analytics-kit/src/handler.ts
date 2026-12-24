@@ -60,7 +60,7 @@ export interface SgtmClient {
 
 /** The configured sGTM; without it the loader is empty and the prefix answers 404. */
 export class Sgtm extends Context.Service<Sgtm, { readonly client: Option.Option<SgtmClient> }>()(
-	"@numoteq/analytics-kit-kit/sgtm",
+	"@numoteq/analytics-kit/sgtm",
 ) {
 	static layer(target: UpstreamTarget | undefined): Layer.Layer<Sgtm> {
 		return Layer.succeed(Sgtm, {
@@ -91,7 +91,7 @@ export class Gateway extends Context.Service<
 			init: RequestInit,
 		) => Effect.Effect<Response, UpstreamUnavailable>;
 	}
->()("@numoteq/analytics-kit-kit/gateway") {
+>()("@numoteq/analytics-kit/gateway") {
 	static layer(target: UpstreamTarget | undefined, disabled = false): Layer.Layer<Gateway> {
 		return Layer.succeed(Gateway, {
 			fetch: (host, path, init) =>
@@ -113,7 +113,7 @@ export class ResponseCache extends Context.Service<
 		readonly get: (key: string) => Effect.Effect<Option.Option<Response>>;
 		readonly put: (key: string, response: Response) => Effect.Effect<void>;
 	}
->()("@numoteq/analytics-kit-kit/response-cache") {
+>()("@numoteq/analytics-kit/response-cache") {
 	/** The Workers Cache API; a no-op where it does not exist. Failures only cost a cache miss. */
 	static readonly workers: Layer.Layer<ResponseCache> = Layer.sync(ResponseCache, () => {
 		const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
