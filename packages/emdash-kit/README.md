@@ -194,11 +194,13 @@ Enquiries hold personal data, and nothing in EmDash deletes them. This plugin de
 // astro.config.mjs
 import { entryRetention } from "@numoteq/emdash-kit/entry-retention";
 
-emdash({ plugins: [entryRetention({ collections: ["messages"], months: 24 })] });
+emdash({ plugins: [entryRetention({ months: { messages: 24, ebook_leads: 36 } })] });
 ```
 
+- **The period the site promises.** Each collection has the one its privacy policy names, and the policy names the deletion. `{ collections: ["messages", "leads"], months: 24 }` is the short form for one period.
+
 - **For good.** An entry goes whatever its status, from the trash too, with its revisions, comments, SEO data and everything else EmDash deletes with it. The plugin also clears what EmDash leaves behind: the entry's title in the index of media usage, and revisions of a deletion that failed halfway. Backups are out of its reach: D1's Time Travel keeps 30 days, and EmDash's own backups and exports live elsewhere.
-- **Only what you list.** No other collection is touched. A listed collection that does not exist is logged as an error on every run and nothing is deleted for it. Options that make no sense, such as `months: 0`, fail the build.
+- **Only what you list.** No other collection is touched. A listed collection that does not exist is logged as an error on every run and nothing is deleted for it. Options that make no sense, such as a period of `0`, fail the build.
 - **Do not list proof of consent.** `newsletter_consents` ([Newsletter consents](#newsletter-consents)) has to outlive the enquiry it came with.
 - **In batches.** One run deletes at most 150 entries of a collection and logs a warning when more are due; the next night goes on.
 - **Logs** say how many entries of which collection were deleted, nothing about whose they were.

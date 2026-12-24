@@ -6,7 +6,7 @@ import { Kysely, sql } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import pkg from "../package.json" with { type: "json" };
-import { entryRetention } from "../src/entry-retention/index.js";
+import { entryRetention, type EntryRetentionOptions } from "../src/entry-retention/index.js";
 import { createPlugin, MAX_ENTRIES } from "../src/entry-retention/plugin.js";
 import { monthsBefore } from "../src/internal/period.js";
 import { database } from "./stubs/emdash-runtime.js";
@@ -85,11 +85,20 @@ describe("the descriptor", () => {
 			version: pkg.version,
 			format: "native",
 			entrypoint: "@numoteq/emdash-kit/entry-retention/plugin",
-			options: { collections: ["messages"], months: 24 },
+			options: { months: { messages: 24 } },
 		});
 	});
 
-	it.each([
+	it("takes a period of its own for each collection", () => {
+		const months = { messages: 24, ebook_leads: 36 };
+		const { options } = entryRetention({ months });
+		expect(options).toEqual({ months });
+		expect(createPlugin(options!).description).toBe(
+			"Deletes old entries for good: messages after 24 months, ebook_leads after 36 months",
+		);
+	});
+
+	it.each<EntryRetentionOptions>([
 		{ collections: [], months: 24 },
 		{ collections: ["messages; DROP TABLE users"], months: 24 },
 		{ collections: ["messages"], months: 0 },
@@ -98,6 +107,12 @@ describe("the descriptor", () => {
 		{ collections: ["messages"], months: 1.5 },
 		{ collections: ["messages"], months: undefined as never },
 		{ collections: undefined as never, months: 24 },
+		{ collections: undefined as never, months: null as never },
+		{ months: {} },
+		{ months: { messages: 24, consents: 0 } },
+		{ months: { messages: "24" as never } },
+		{ months: { "messages; DROP TABLE users": 24 } },
+		{ collections: ["messages"] as never, months: { messages: 24 } },
 	])("fails the build rather than guess: %o", (options) => {
 		expect(() => entryRetention(options)).toThrow("entryRetention()");
 		expect(() => createPlugin(options)).toThrow("entryRetention()");
@@ -194,6 +209,18 @@ describe("the daily job", () => {
 		await content.delete("messages", young);
 		await run();
 		expect(await ids()).toEqual([young]);
+	});
+
+	it("keeps each collection for its own period", async () => {
+		for (const collection of ["messages", "consents"]) {
+			await message(OLD, "2024-06-01T00:00:00.000Z", collection);
+		}
+		await createPlugin({ months: { messages: 24, consents: 36 } }).hooks.cron!.handler(
+			{} as never,
+			{ log } as never,
+		);
+		expect(await ids()).toEqual([]);
+		expect(await ids("consents")).toHaveLength(1);
 	});
 
 	it("never touches a collection that is not listed", async () => {

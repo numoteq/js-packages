@@ -55,7 +55,7 @@ async function deleteOld(ctx: PluginContext, collection: string, before: string,
 	const db = await getDb();
 	if (!(await new SchemaRegistry(db).getCollection(collection))) {
 		ctx.log.error(
-			`The collection "${collection}" does not exist, so nothing was deleted from it. Correct \`collections\` of entryRetention()`,
+			`The collection "${collection}" does not exist, so nothing was deleted from it. Correct its name in entryRetention()`,
 		);
 		return;
 	}
@@ -93,11 +93,11 @@ async function deleteOld(ctx: PluginContext, collection: string, before: string,
 
 /** Called by EmDash with the options of the `entryRetention()` descriptor. */
 export function createPlugin(options: EntryRetentionOptions) {
-	const { collections, months } = checked(options);
+	const periods = Object.entries(checked(options).months);
 	return definePlugin({
 		...PLUGIN,
 		displayName: "Entry retention",
-		description: `Deletes entries older than ${months} months for good: ${collections.join(", ")}`,
+		description: `Deletes old entries for good: ${periods.map(([collection, months]) => `${collection} after ${months} ${months === 1 ? "month" : "months"}`).join(", ")}`,
 		hooks: {
 			"plugin:activate": async (_event, { cron }) => {
 				await cron!.schedule("delete", { schedule: "37 3 * * *" });
@@ -106,11 +106,10 @@ export function createPlugin(options: EntryRetentionOptions) {
 				timeout: 300_000,
 				handler: async (_event, ctx) => {
 					const now = new Date();
-					const before = monthsBefore(now, months);
-					for (const collection of collections) {
+					for (const [collection, months] of periods) {
 						try {
 							// oxlint-disable-next-line no-await-in-loop -- D1 runs one query at a time anyway
-							await deleteOld(ctx, collection, before, now);
+							await deleteOld(ctx, collection, monthsBefore(now, months), now);
 						} catch (error) {
 							ctx.log.error(`Deleting old entries of "${collection}" failed`, error);
 						}
