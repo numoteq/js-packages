@@ -74,7 +74,7 @@ const choiceOf = (consent: Consent) =>
  */
 function keep(choice: SentChoice) {
 	try {
-		localStorage.setItem(keyOf(choice), JSON.stringify(choice));
+		localStorage.setItem(keyOf(choice), JSON.stringify({ ...choice, keptAt: Date.now() }));
 		localStorage.setItem(NEWEST, String(choice.givenAt));
 	} catch {
 		// Storage is off or full: the choice is sent once and has no second try.
@@ -119,10 +119,16 @@ function earlierChoice(consent: Consent | undefined): SentChoice | undefined {
 		: undefined;
 }
 
+/**
+ * The month counts from the first try, not from the choice: one made before the site kept records
+ * may be up to a year old.
+ */
 function unsent(key: string): SentChoice | undefined {
 	try {
-		const choice = JSON.parse(localStorage.getItem(key) ?? "null") as SentChoice | null;
-		return choice && Date.now() - choice.givenAt < KEEP_UNSENT_MS ? choice : undefined;
+		const { keptAt, ...choice } = JSON.parse(localStorage.getItem(key)!) as SentChoice & {
+			keptAt?: number;
+		};
+		return Date.now() - (keptAt ?? choice.givenAt) < KEEP_UNSENT_MS ? choice : undefined;
 	} catch {
 		return undefined;
 	}

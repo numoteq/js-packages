@@ -472,14 +472,15 @@ describe("the browser", () => {
 		expect(Object.keys(items)).toEqual(["visitor-choices"]);
 	});
 
-	it("hands over a choice from before the records once, with its own time", async () => {
-		const before = consent(true, at - 86_400_000);
+	it.each([1, 100])("hands over a choice from %i days before the records once", async (days) => {
+		const givenAt = at - days * 86_400_000;
+		const before = consent(true, givenAt);
 		await page(before).loaded();
 		await page(before).loaded();
 		expect(sent()).toEqual([
 			{
 				subject: SUBJECT,
-				givenAt: at - 86_400_000,
+				givenAt,
 				action: "earlier",
 				surface: "none",
 				choice: { measurement: true, marketing: true },
@@ -499,7 +500,8 @@ describe("the browser", () => {
 		page().onChoiceRecorded(recorded(at));
 		await settled();
 		expect(error).toHaveBeenCalledOnce();
-		items[entry(1)] = JSON.stringify({ subject: SUBJECT, givenAt: at - 31 * 86_400_000 });
+		const month = 31 * 86_400_000;
+		items[entry(1)] = JSON.stringify({ subject: SUBJECT, givenAt: 1, keptAt: at - month });
 		items[entry(2)] = "{broken";
 		await page().loaded();
 		expect(server).toHaveBeenCalledOnce();
