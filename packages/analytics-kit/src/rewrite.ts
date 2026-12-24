@@ -226,18 +226,24 @@ function isDocument(response: Response): boolean {
 	return /html|xml|svg|pdf/.test(response.headers.get("content-type")?.toLowerCase() ?? "");
 }
 
+/** Google answers the container's own usage pixel (`/a`) with an empty `200` typed `text/html`. */
+function isEmpty(response: Response): boolean {
+	return response.body === null || response.headers.get("content-length") === "0";
+}
+
 /**
- * An upstream answer passed on unread. A page loses its body, and one that succeeded becomes a
- * `502`, so nothing the upstream says is ever rendered on the site's origin. The length and the
- * encoding describe the bytes on the wire, which Node's `fetch` has already decompressed.
+ * An upstream answer passed on unread. A page loses its body, and one that succeeded with a body
+ * becomes a `502`, so nothing the upstream says is ever rendered on the site's origin. The length
+ * and the encoding describe the bytes on the wire, which Node's `fetch` has already decompressed.
  */
 export function relayResponse(response: Response): Response {
+	const empty = isEmpty(response);
 	const headers = new Headers(response.headers);
 	headers.delete("content-encoding");
 	headers.delete("content-length");
 	if (isDocument(response)) {
 		headers.delete("content-type");
-		return new Response(null, { status: response.ok ? 502 : response.status, headers });
+		return new Response(null, { status: response.ok && !empty ? 502 : response.status, headers });
 	}
 	return new Response(response.body, {
 		status: response.status,

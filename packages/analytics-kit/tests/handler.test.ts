@@ -439,6 +439,28 @@ describe("handle", () => {
 			}),
 		);
 
+		it.effect("keeps the status of an empty answer typed as a page", () =>
+			Effect.gen(function* () {
+				// What Google's gateway answers to the container's usage pixel.
+				for (const body of ["", null]) {
+					const fake = upstream(
+						() =>
+							new Response(body, {
+								headers: {
+									"content-type": "text/html",
+									...(body === null ? {} : { "content-length": "0" }),
+								},
+							}),
+					);
+					const response = Option.getOrThrow(
+						yield* run(new Request(encoded("/_gtg/a?id=GTM-TEST")), fake),
+					);
+					expect(response.status).toBe(200);
+					expect(response.headers.get("content-type")).toBeNull();
+				}
+			}),
+		);
+
 		it.effect("drops the encoding and the length of a body the runtime has decompressed", () =>
 			Effect.gen(function* () {
 				const fake = upstream(
