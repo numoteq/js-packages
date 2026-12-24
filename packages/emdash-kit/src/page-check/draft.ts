@@ -1,6 +1,17 @@
 import { getDb } from "emdash/runtime";
 
-import { elementsOf, excerpt, hasMark, marked, MAX_MARKS, without, type Element } from "./edit.js";
+import { paragraph } from "./catalogue.js";
+import {
+	added,
+	elementsOf,
+	excerpt,
+	hasMark,
+	mark,
+	marked,
+	MAX_MARKS,
+	without,
+	type Element,
+} from "./edit.js";
 import type { CollectionShape, Data, StoredEntry } from "./entry.js";
 import { readPage, type PageContent, type Shown } from "./page.js";
 import { renderPage, type RenderedPage } from "./render.js";
@@ -25,6 +36,65 @@ export function renderer(shape: CollectionShape, entry: StoredEntry, path: strin
 export function tookAway(before: PageContent, after: PageContent): boolean | undefined {
 	if (after.size < before.size) return true;
 	return after.print === before.print ? false : undefined;
+}
+
+const fieldOf = ({ path }: Element) => String(path[0]);
+const outside = (fields: readonly string[]) => (each: Element) => !fields.includes(fieldOf(each));
+
+/**
+ * The fields the page shows nothing from, whatever they hold: a copy kept for the search, a text
+ * for another state of the entry, a field no page reads. The stored elements cannot tell, because a
+ * field with one broken element shows nothing either. A plain paragraph put into the field can: it
+ * shows wherever anything would, save for a field shown only as pictures, which emptying it tells.
+ */
+async function unreadFields(
+	shape: CollectionShape,
+	data: Data,
+	fields: readonly string[],
+	base: Promise<RenderedPage>,
+	render: RenderData,
+): Promise<string[]> {
+	const probes = fields.flatMap((field) => {
+		const places = shape.richText.filter((place) => place.field === field);
+		return places.length > 0 ? [{ field, places }] : [];
+	});
+	if (probes.length === 0) return [];
+	let count = 0;
+	const next = () => mark(paragraph(`page-check-${count}`), count++);
+	const marks = new Map<string, readonly number[]>();
+	const probed = { ...data };
+	for (const { field, places } of probes) {
+		const first = count;
+		const stored = Array.isArray(data[field]) ? (data[field] as unknown[]) : [];
+		probed[field] = places[0]!.block
+			? // Blocks of their own: a stored one may be the reason why nothing shows.
+				stored.concat(
+					places.reduce((blocks, place) => added(shape, blocks, place, [next()]), {
+						[field]: [],
+					} as Data)[field],
+				)
+			: // At both ends, for a page that shows only the beginning.
+				[next(), ...stored, next()];
+		marks.set(
+			field,
+			Array.from({ length: count - first }, (_, index) => first + index),
+		);
+	}
+	const page = await render(probed);
+	if (page.status !== 200) return [];
+	const content = readPage(page.html);
+	const blind = probes.flatMap(({ field }) =>
+		marks.get(field)!.some((index) => hasMark(content, index)) ? [] : [field],
+	);
+	if (blind.length === 0) return [];
+	const before = readPage((await base).html);
+	const read = await Promise.all(
+		blind.map(async (field) => {
+			const emptied = await render({ ...data, [field]: [] });
+			return emptied.status !== 200 || tookAway(before, readPage(emptied.html)) === true;
+		}),
+	);
+	return blind.filter((_, index) => !read[index]);
 }
 
 interface Verdict {
@@ -116,6 +186,7 @@ export interface DraftReport {
 	page: string;
 	showing: "draft" | "published content, there is no newer draft" | "unpublished entry";
 	result: string;
+	fields_not_on_page: string[];
 	does_not_show: Array<{ type: string; where: string; text?: string }>;
 	not_sure: Array<{ type: string; where: string; text?: string }>;
 	missing_files: string[];
@@ -136,34 +207,73 @@ export async function checkDraft(
 			? "draft"
 			: "published content, there is no newer draft"
 		: "unpublished entry";
-	const elements = elementsOf(shape, entry.data).slice(0, MAX_MARKS);
-	const [base, missing] = await Promise.all([render(entry.data), missingFiles(entry.data)]);
+	const stored = elementsOf(shape, entry.data);
+	const holding = shape.fields.filter(({ slug }) => stored.some((each) => fieldOf(each) === slug));
+	const slugs = (type: string) =>
+		holding.filter((field) => field.type === type).map(({ slug }) => slug);
+	const rendered = render(entry.data);
+	const [base, unread] = await Promise.all([
+		rendered,
+		unreadFields(shape, entry.data, slugs("portableText"), rendered, render),
+	]);
 	if (base.status !== 200) {
 		return {
 			page: base.path,
 			showing,
 			result: `The page answered ${base.status} instead of showing the draft. Do not publish it.`,
+			fields_not_on_page: [],
 			does_not_show: [],
-			not_sure: elements.map(describe),
-			missing_files: missing,
+			not_sure: stored.slice(0, MAX_SHOWN).map(describe),
+			missing_files: await missingFiles(entry.data),
 			on_page: [],
 		};
 	}
-	const { silent, unclear } = await findSilent(elements, entry.data, base, render);
+	// Left out before the cut, so that a hidden copy of a long text does not take all the marks.
+	const read = stored.filter(outside(unread));
+	const checked = read.slice(0, MAX_MARKS);
+	const [verdict, missing] = await Promise.all([
+		findSilent(checked, entry.data, base, render),
+		missingFiles({ ...entry.data, ...Object.fromEntries(unread.map((field) => [field, []])) }),
+	]);
+	// Trying the blocks of a layout is slow, and worth it only when none of the stored ones shows.
+	const silentLayouts = slugs("blocks").filter((slug) =>
+		checked
+			.filter((each) => fieldOf(each) === slug && !each.parent)
+			.every((each) => verdict.silent.includes(each)),
+	);
+	unread.push(...(await unreadFields(shape, entry.data, silentLayouts, rendered, render)));
+	const elements = checked.filter(outside(unread));
+	const silent = verdict.silent.filter(outside(unread));
+	const unclear = verdict.unclear.filter(outside(unread));
+
 	const { shown } = readPage(base.html);
 	const problems = [
 		silent.length > 0 &&
 			`${silent.length} of ${elements.length} stored elements put nothing on the page`,
 		unclear.length > 0 && `${unclear.length} could not be checked`,
+		read.length > checked.length &&
+			`Only the first ${checked.length} of ${read.length} elements were checked`,
 		missing.length > 0 && `${missing.length} files are not in the Media Library`,
 	].filter(Boolean);
+	const summary =
+		problems.length > 0
+			? `${problems.join("; ")}.`
+			: elements.length > 0
+				? `All ${elements.length} stored elements show on the page.`
+				: unread.length === 0 && "The entry holds no rich text and no layout blocks.";
+	const hidden =
+		unread.length > 0 &&
+		`The page shows nothing from ${unread.join(", ")}: nobody sees what is written there.`;
+	const elsewhere =
+		unread.length > 0 &&
+		elements.length === 0 &&
+		base.path !== path &&
+		`The entry's address ${path} leads to ${base.path}.`;
 	return {
 		page: base.path,
 		showing,
-		result:
-			problems.length > 0
-				? `${problems.join("; ")}.`
-				: `All ${elements.length} stored elements show on the page.`,
+		result: [summary, hidden, elsewhere].filter(Boolean).join(" "),
+		fields_not_on_page: unread,
 		does_not_show: silent.map(describe),
 		not_sure: unclear.map(describe),
 		missing_files: missing,

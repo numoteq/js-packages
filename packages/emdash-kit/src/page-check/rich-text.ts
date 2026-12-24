@@ -1,8 +1,8 @@
-import { candidates, MEDIA_NAMES, SAMPLE_MEDIA, type Candidate } from "./catalogue.js";
-import { MAX_RENDERS, renderer, tookAway, type RenderData } from "./draft.js";
-import { added, hasMark, mark } from "./edit.js";
+import { candidates, MEDIA_NAMES, paragraph, SAMPLE_MEDIA, type Candidate } from "./catalogue.js";
+import { MAX_RENDERS, renderer, type RenderData } from "./draft.js";
+import { added, between, hasMark, mark } from "./edit.js";
 import type { CollectionShape, Data, RichTextField, StoredEntry } from "./entry.js";
-import { readPage } from "./page.js";
+import { readPage, type PageContent } from "./page.js";
 import type { Cms } from "./render.js";
 
 /** One element in one place for rich text. */
@@ -18,22 +18,27 @@ type Answer = "shows" | "nothing" | "unknown";
 const nameOf = ({ field, block }: RichTextField) =>
 	block ? `${field} > ${block.type} > ${block.field}` : field;
 
+const elementsIn = (parts: readonly string[]) => parts.join("\n").match(/^</gm)?.length ?? 0;
+
 /** Puts every element into every place, in memory, and looks for them on the entry's page. */
 async function tryOut(
 	shape: CollectionShape,
 	data: Data,
 	trials: readonly Trial[],
 	render: RenderData,
-): Promise<{ status: number; answers: ReadonlyMap<Trial, Answer> }> {
-	const withTrials = (some: readonly Trial[]) =>
+): Promise<{ status: number; path: string; answers: ReadonlyMap<Trial, Answer> }> {
+	const holding = (valuesIn: (place: RichTextField) => readonly Data[]) =>
 		shape.richText.reduce((next, place) => {
-			const values = some.filter((trial) => trial.place === place).map(({ value }) => value);
+			const values = valuesIn(place);
 			return values.length > 0 ? added(shape, next, place, values) : next;
 		}, data);
+	const withTrials = (some: readonly Trial[]) =>
+		holding((place) => some.filter((trial) => trial.place === place).map(({ value }) => value));
 
 	const answers = new Map<Trial, Answer>(trials.map((trial) => [trial, "unknown"]));
 	const [base, all] = await Promise.all([render(data), render(withTrials(trials))]);
-	if (base.status !== 200) return { status: base.status, answers };
+	const { status, path } = base;
+	if (status !== 200) return { status, path, answers };
 
 	const note = (some: readonly Trial[], html: string) => {
 		const page = readPage(html);
@@ -50,44 +55,65 @@ async function tryOut(
 				if (page.status === 200) note(some, page.html);
 			}),
 		);
-		return { status: 200, answers };
+		return { status, path, answers };
 	}
 
 	// No mark: an element without words or files, or one the page left out. A place whose
 	// paragraph does not show tells nothing about its elements.
-	const paragraphs = trials.filter(
-		(trial) => trial.candidate.type === "paragraph" && answers.get(trial) === "shows",
-	);
 	const open = trials.filter(
 		(trial) =>
-			answers.get(trial) !== "shows" && paragraphs.some(({ place }) => place === trial.place),
+			answers.get(trial) !== "shows" &&
+			trials.some(
+				(other) =>
+					other.place === trial.place &&
+					other.candidate.type === "paragraph" &&
+					answers.get(other) === "shows",
+			),
 	);
-	if (open.length === 0) return { status: 200, answers };
-	// Compared with paragraphs alone, so that a block added to hold an element does not count.
-	const before = readPage((await render(withTrials(paragraphs))).html);
-	const adds = async (some: readonly Trial[]) => {
-		const page = await render(withTrials([...paragraphs, ...some]));
-		return page.status === 200 ? tookAway(readPage(page.html), before) : undefined;
-	};
-	if ((await adds(open)) === false) {
-		for (const trial of open) answers.set(trial, "nothing");
-	} else {
-		await Promise.all(
-			open.slice(0, MAX_RENDERS - 4).map(async (trial) => {
-				const shows = await adds([trial]);
-				if (shows !== undefined) answers.set(trial, shows ? "shows" : "nothing");
-			}),
+	if (open.length === 0) return { status, path, answers };
+	// Each between two marked paragraphs, all on one page: what stands between the two is the
+	// element's own. A second page has the paragraphs alone. One page per element would be exact
+	// as well, but a layout may have dozens of places, each with its own queries.
+	const fence = (index: number) =>
+		mark(paragraph(`page-check-${trials.length + index}`), trials.length + index);
+	const fenced = (withElements: boolean) =>
+		holding((place) =>
+			open.flatMap((trial, index) =>
+				trial.place === place
+					? [fence(2 * index), ...(withElements ? [trial.value] : []), fence(2 * index + 1)]
+					: [],
+			),
 		);
+	const pages = await Promise.all([render(fenced(true)), render(fenced(false))]);
+	if (pages.some((page) => page.status !== 200)) return { status, path, answers };
+	const [full, bare] = pages.map(({ html }) => readPage(html)) as [PageContent, PageContent];
+	const compared = open.map((trial, index) => {
+		const first = trials.length + 2 * index;
+		const [own, none] = [between(full, first, first + 1), between(bare, first, first + 1)];
+		return {
+			trial,
+			known: none.length > 0 && own.length === none.length,
+			same: own.join("\n") === none.join("\n"),
+			more: elementsIn(own) - elementsIn(none),
+		};
+	});
+	// An element the site shows elsewhere than in its place would look as if it showed nothing.
+	const allInPlace = compared.reduce((sum, { more }) => sum + more, 0) === full.size - bare.size;
+	for (const { trial, known, same, more } of compared) {
+		if (!known) continue;
+		if (more > 0) answers.set(trial, "shows");
+		else if (same && allInPlace) answers.set(trial, "nothing");
 	}
-	return { status: 200, answers };
+	return { status, path, answers };
 }
 
 const MADE_UP =
-	"It showed nothing for a made-up value. Try a real one in a draft and check the draft";
+	"Not tried, because the values of the example are made up. Try real ones in a draft and check the draft";
 
 export interface RichTextReport {
 	how: string;
 	elements: Array<{ type: string; use: string; example: Data; fields: string[] }>;
+	fields_not_on_page: string[];
 	does_not_show: Array<{ type: string; fields: string[] }>;
 	not_verified: Array<{ fields: string[]; why: string; types: string[] | "every element" }>;
 	checked_on: string | null;
@@ -107,7 +133,8 @@ export async function richTextElements(
 	manifest: Awaited<ReturnType<Cms["getManifest"]>>,
 	origin: string,
 ): Promise<RichTextReport> {
-	const offered = candidates(manifest.plugins);
+	const all = candidates(manifest.plugins);
+	const offered = all.filter(({ guessed }) => !guessed);
 	const path = page ?? entry?.path;
 	const places = shape.richText;
 	const trials = places
@@ -117,10 +144,13 @@ export async function richTextElements(
 			const value = mark({ ...example(SAMPLE_MEDIA), _key: `page-check-${index}` }, index);
 			return { place, candidate, value, index };
 		});
-	const { status, answers } =
-		entry && path && trials.length > 0
-			? await tryOut(shape, entry.data, trials, renderer(shape, entry, path, origin))
-			: { status: undefined, answers: new Map<Trial, Answer>() };
+	const {
+		status,
+		path: shownOn,
+		answers,
+	} = entry && path && trials.length > 0
+		? await tryOut(shape, entry.data, trials, renderer(shape, entry, path, origin))
+		: { status: undefined, path: undefined, answers: new Map<Trial, Answer>() };
 
 	const answer = (candidate: Candidate, place: RichTextField): Answer => {
 		const trial = trials.find((each) => each.candidate === candidate && each.place === place);
@@ -138,6 +168,7 @@ export async function richTextElements(
 	const report: RichTextReport = {
 		how: HOW,
 		elements: [],
+		fields_not_on_page: [],
 		does_not_show: [],
 		not_verified: [],
 		checked_on: (entry && path) ?? null,
@@ -150,23 +181,35 @@ export async function richTextElements(
 			types: types.length === offered.length ? "every element" : types,
 		});
 	};
-	for (const candidate of offered) {
-		const { type, use, guessed } = candidate;
-		const shows = fieldsWith(candidate, "shows");
-		const nothing = fieldsWith(candidate, "nothing");
-		// Still an element of the site when nothing speaks against it: the example is worth a try.
-		if (nothing.length < places.length || guessed) {
-			report.elements.push({ type, use, example: candidate.example(MEDIA_NAMES), fields: shows });
-		}
-		if (guessed) unverified(MADE_UP, nothing, [type]);
-		else if (nothing.length > 0) report.does_not_show.push({ type, fields: nothing });
-	}
 	const unknownIn = (place: RichTextField) =>
 		offered.filter((candidate) => answer(candidate, place) === "unknown").map(({ type }) => type);
-	const blank = places.filter((place) => unknownIn(place).length === offered.length);
-	unverified(why, blank.map(nameOf), blank.length > 0 ? unknownIn(blank[0]!) : []);
-	for (const place of places) {
-		if (!blank.includes(place)) unverified(why, [nameOf(place)], unknownIn(place));
+	const untold = places.filter((place) => unknownIn(place).length === offered.length);
+	// Not even a paragraph shows on the entry's own page: a field the page does not read.
+	const isOwnPage = status === 200 && !page && (shownOn === path || untold.length < places.length);
+	const unread = isOwnPage ? untold.filter(({ block }) => !block) : [];
+	report.fields_not_on_page = unread.map(nameOf);
+	const blank = untold.filter((place) => !unread.includes(place));
+	const told = places.filter((place) => !untold.includes(place));
+	for (const candidate of all) {
+		const { type, use } = candidate;
+		const nothing = fieldsWith(candidate, "nothing");
+		// Still an element of the site when nothing speaks against it: the example is worth a try.
+		if (nothing.length < places.length) {
+			report.elements.push({
+				type,
+				use,
+				example: candidate.example(MEDIA_NAMES),
+				fields: fieldsWith(candidate, "shows"),
+			});
+		}
+		if (nothing.length > 0) report.does_not_show.push({ type, fields: nothing });
 	}
+	unverified(why, blank.map(nameOf), blank.length > 0 ? unknownIn(blank[0]!) : []);
+	for (const place of told) unverified(why, [nameOf(place)], unknownIn(place));
+	unverified(
+		MADE_UP,
+		told.map(nameOf),
+		all.filter(({ guessed }) => guessed).map(({ type }) => type),
+	);
 	return report;
 }

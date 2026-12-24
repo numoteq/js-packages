@@ -13,7 +13,10 @@ interface Media {
 export interface Candidate {
 	readonly type: string;
 	readonly use: string;
-	/** Whether the example's values are made up, so that a renderer may rightly show nothing. */
+	/**
+	 * Whether the example's values are made up. Such an element is not tried on a page: it may rightly
+	 * show nothing, break the page, or have the site ask another service for an address like that.
+	 */
 	readonly guessed?: boolean;
 	/** The admin adds this one itself, and EmDash's server code cannot confirm it. */
 	readonly adminOnly?: boolean;
@@ -28,6 +31,11 @@ const text = (fields: Data, words: string): Data => ({
 	...fields,
 	markDefs: [],
 	children: [{ _type: "span", text: words, marks: [] }],
+});
+/** A plain paragraph, which every rich text a visitor sees shows. */
+export const paragraph = (key: string): Data => ({
+	...text({ style: "normal" }, "Paragraph"),
+	_key: key,
 });
 const cell = (words: string, header = false) => ({
 	_type: "tableCell",

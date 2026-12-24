@@ -22,6 +22,11 @@ export interface Cms {
 	/** What the caller's token is limited to; a signed-in user has none. */
 	readonly scopes: readonly string[] | undefined;
 	readonly cfContext: unknown;
+	/**
+	 * The database connection of the tool's request. A tool call is a POST, which EmDash reads from
+	 * D1's primary, and it sends queries made at the same moment to D1 together.
+	 */
+	readonly db: unknown;
 	getManifest(): Promise<{
 		plugins: Record<string, { enabled?: boolean; portableTextBlocks?: PluginBlock[] }>;
 	}>;
@@ -89,7 +94,13 @@ export async function renderPage(url: URL, order: RenderOrder): Promise<Rendered
 			target = next;
 			continue;
 		}
-		// oxlint-disable-next-line no-await-in-loop -- the last step
-		return { path: target.pathname, status: response.status, html: await response.text() };
+		const path = target.pathname;
+		try {
+			// oxlint-disable-next-line no-await-in-loop -- the last step
+			return { path, status: response.status, html: await response.text() };
+		} catch {
+			// The page is sent while it is drawn: a component that throws cuts it short after its status.
+			return { path, status: 500, html: "" };
+		}
 	}
 }

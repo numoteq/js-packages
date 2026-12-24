@@ -21,7 +21,8 @@ const page = z
 const RICH_TEXT = {
 	description:
 		"What the rich text (portableText) of this website can hold: paragraphs, pictures, videos, files, YouTube, tables and more, " +
-		"each with the exact JSON to write. `fields` names the fields where the site's own page showed it just now. " +
+		"each with the exact JSON to write. `fields` names the fields where the site's own page showed it just now, " +
+		"and `fields_not_on_page` the fields that page shows nothing from: do not write there. " +
 		"Call it before putting anything but plain text into rich text, and before saying that the site cannot do something. " +
 		"Changes nothing.",
 	input: z.object({ collection, page }),
@@ -32,6 +33,8 @@ const DRAFT = {
 		"What a visitor would see on an entry's page if its draft were published: headings, text, pictures, videos, files, embeds and links in order. " +
 		"`does_not_show` lists every stored element that puts nothing on the page. " +
 		"Call it after saving a draft and before content_publish; publish only when nothing is listed there. " +
+		"`fields_not_on_page` names fields the page shows nothing from, not even a plain paragraph, so nobody sees what you write there. " +
+		"What they already hold is no fault of the draft. " +
 		"It reads the page's HTML, so it says nothing about colours, sizes or positions. Changes nothing.",
 	input: z.object({
 		collection,

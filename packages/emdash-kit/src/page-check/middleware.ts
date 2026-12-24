@@ -54,13 +54,16 @@ export const onRequest: MiddlewareHandler = async (context, next) => {
 		};
 		// Only a signed-in request has the handlers, and only such a one can call a tool.
 		const { getManifest } = emdash ?? {};
-		return getManifest ? cms.run({ getManifest, scopes: tokenScopes, cfContext }, next) : next();
+		if (!getManifest) return next();
+		const db = getRequestContext()?.db;
+		return cms.run({ getManifest, scopes: tokenScopes, cfContext, db }, next);
 	}
 
 	const parent = { ...getRequestContext(), editMode: false };
-	// The site-wide connection reads D1's primary. The one of an anonymous request may read a
-	// replica that does not have a draft saved a moment ago.
-	const db = await runWithContext({ ...parent, db: undefined }, getDb);
+	// The page's own connection, an anonymous request's, may read a replica that does not have a
+	// draft saved a moment ago. The tool's reads the primary, and so does the site-wide one, which
+	// stands in where the site's database has no connection per request.
+	const db = await runWithContext({ ...parent, db: cms.getStore()?.db }, getDb);
 	return runWithContext(
 		{
 			...parent,

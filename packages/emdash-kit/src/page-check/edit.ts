@@ -39,11 +39,28 @@ export function excerpt(value: Data): string | undefined {
 	return text ? (text.length > 100 ? `${text.slice(0, 100)}…` : text) : undefined;
 }
 
-/** Every layout block and rich text element of an entry; blank paragraphs are left out. */
+const isBlankText = (item: Data) => item._type === "block" && !textOf(item).trim();
+
+const isBlank = (value: unknown) =>
+	value === null ||
+	value === undefined ||
+	value === "" ||
+	(Array.isArray(value) && value.every((item) => isObject(item) && isBlankText(item)));
+
+/** A layout block made to hold rich text that holds nothing at all: like a blank paragraph. */
+function isBlankBlock(shape: CollectionShape, block: Data): boolean {
+	return (
+		(shape.blocks.get(String(block._type))?.fields ?? []).some(
+			({ slug, type }) => type === "portableText" && Array.isArray(block[slug]),
+		) && Object.entries(block).every(([name, value]) => name.startsWith("_") || isBlank(value))
+	);
+}
+
+/** Every layout block and rich text element of an entry; blank ones are left out. */
 export function elementsOf(shape: CollectionShape, data: Data): Element[] {
 	const richText = (value: unknown, path: Path, where: string, parent?: Element) =>
 		objects(value)
-			.filter(({ item }) => item._type !== "block" || textOf(item).trim())
+			.filter(({ item }) => !isBlankText(item))
 			.map(({ item, index }): Element => ({
 				path: path.concat(index),
 				value: item,
@@ -55,6 +72,7 @@ export function elementsOf(shape: CollectionShape, data: Data): Element[] {
 		if (type === "portableText") return richText(data[slug], [slug], slug);
 		if (type !== "blocks") return [];
 		return objects(data[slug]).flatMap(({ item, index }) => {
+			if (isBlankBlock(shape, item)) return [];
 			const block: Element = {
 				path: [slug, index],
 				value: item,
@@ -148,6 +166,19 @@ export function mark(value: Data, index: number): Data {
 /** Whether the page shows something with the mark; its head and its scripts do not count. */
 export const hasMark = ({ print }: PageContent, index: number) =>
 	print.includes(textMark(index)) || print.includes(fileMark(index));
+
+/**
+ * What the page has between the text with one mark and the text with another, wherever the two
+ * follow each other.
+ */
+export const between = ({ print }: PageContent, first: number, second: number): string[] =>
+	print
+		.split(textMark(first))
+		.slice(1)
+		.flatMap((rest) => {
+			const end = rest.indexOf(textMark(second));
+			return end === -1 ? [] : [rest.slice(0, end)];
+		});
 
 export function marked(data: Data, elements: readonly Element[]): Data {
 	return elements.reduce(

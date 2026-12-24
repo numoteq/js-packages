@@ -187,8 +187,10 @@ Two things to check on a site before turning it on:
 
 Two read-only MCP tools for agents that edit the site through EmDash's MCP server (EmDash 1.7 or later):
 
-- `page-check__rich_text` lists what the rich text of a collection can hold, each element with the JSON to write and the fields it was seen in. It names an element only when the installed EmDash's editor or one of the site's plugins offers it, and tries it on the site's own page, in memory, before saying that it shows.
+- `page-check__rich_text` lists what the rich text of a collection can hold, each element with the JSON to write and the fields it was seen in. It names an element only when the installed EmDash's editor or one of the site's plugins offers it, and tries it on the site's own page, in memory, before saying that it shows. Elements of a plugin whose values it would have to make up are not tried, only listed as `not_verified`.
 - `page-check__draft` renders the draft of an entry as a visitor would see it once published, and lists the text, images, videos, files, embeds and links on the page. Above all it lists the stored blocks and elements that put nothing on the page, and files the Media Library does not have.
+
+Both name in `fields_not_on_page` the fields a page shows nothing from: a copy of the text kept for the search, a text for another state of the entry, a field no page reads. What such a field holds is no fault of a draft, and what an agent writes there nobody sees. The check decides by a plain paragraph put into the field in memory, not by what is stored, so a field that holds nothing but a broken video stays a fault.
 
 ```js
 // astro.config.mjs
@@ -204,7 +206,7 @@ An administrator then allows the plugin's MCP tools in the admin, and again afte
 
 Both tools need the right to read drafts (`content:read_drafts`, contributor and up) and a token with `content:read` and `mcp:tools:page-check`. EmDash grants the general `mcp:tools` to administrators only, so the site also lists the plugin's own scope in its OAuth metadata, from which MCP clients take what to ask for. A client connected before that has to connect again.
 
-The page is rendered inside the running request, up to 24 times per call. No preview link is made, nothing is written and no cache keeps the result. The tools read HTML: they do not see colours, sizes or positions, nor that another site refuses to be embedded in an `iframe`, and report what an island draws only in the browser as `not_sure`. An entry without a page of its own can be checked on another one through `page`.
+The page is rendered inside the running request, usually four or five times per call and at most about thirty times, over the request's own database connection. No preview link is made, nothing is written and no cache keeps the result. The tools read HTML: they do not see colours, sizes or positions, nor that another site refuses to be embedded in an `iframe`, and report what an island draws only in the browser as `not_sure`. An entry without a page of its own can be checked on another one through `page`.
 
 ## Video
 

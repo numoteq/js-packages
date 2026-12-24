@@ -12,6 +12,7 @@ import { Kysely } from "kysely";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { pageCheck, pageCheckRenderer } from "../src/page-check/index.js";
+import { MAX_MARKS } from "../src/page-check/edit.js";
 import { onRequest } from "../src/page-check/middleware.js";
 import { readPage } from "../src/page-check/page.js";
 import { createPlugin } from "../src/page-check/plugin.js";
@@ -55,6 +56,9 @@ const RENDERERS: Record<string, (value: Data) => string> = {
 		return `<a href="${href}" download>${filename}</a>`;
 	},
 	break: () => "<hr>",
+	map: () => {
+		throw new Error("Invalid address");
+	},
 };
 const richText = (value: unknown) =>
 	((value ?? []) as Data[])
@@ -80,28 +84,40 @@ async function postPage(slug: string): Promise<Response> {
 	if (!row || (row.status !== "published" && !inPreview)) {
 		return new Response("<body>Not found</body>", { status: 404 });
 	}
-	let { title, body, layout } = row;
+	let { title, body, layout, pictures } = row;
 	if (inPreview && row.draft_revision_id) {
 		const { data } = await db
 			.selectFrom("revisions")
 			.select("data")
 			.where("id", "=", row.draft_revision_id)
 			.executeTakeFirstOrThrow();
-		({ title, body, layout } = JSON.parse(data));
+		({ title, body, layout, pictures } = JSON.parse(data));
 	}
 	const blocks = ((parse(layout) ?? []) as Data[])
 		.map((block) => (block._type === "text" ? `<section>${richText(block.body)}</section>` : ""))
 		.join("");
+	const photos = ((parse(pictures) ?? []) as Data[])
+		.map((each) => (each._type === "image" ? `<img src="${(each.asset as Data).url}">` : ""))
+		.join("");
+	if (((parse(body) ?? []) as Data[]).some(({ _type }) => _type === "crash")) {
+		const cutShort = new ReadableStream({
+			start(stream) {
+				stream.enqueue(new TextEncoder().encode(`<html><body><h1>${title}</h1>`));
+				stream.error(new Error("A component threw"));
+			},
+		});
+		return new Response(cutShort, { headers: { "content-type": "text/html" } });
+	}
 	return new Response(
 		`<html><head><meta name="description" content='${JSON.stringify(body)}'></head>` +
-			`<body><nav>Menu</nav><main><h1>${title}</h1>${richText(parse(body))}${blocks}</main></body></html>`,
+			`<body><nav>Menu</nav><main><h1>${title}</h1>${richText(parse(body))}${blocks}${photos}</main></body></html>`,
 		{ headers: { "content-type": "text/html", "cache-control": "public, max-age=60" } },
 	);
 }
 
 const answer = (request: Request) => {
 	const { pathname } = new URL(request.url);
-	return pathname === "/old"
+	return pathname === "/old" || pathname === "/posts/moved"
 		? Response.redirect(`${ORIGIN}/posts/hello`)
 		: postPage(pathname.slice(7));
 };
@@ -186,6 +202,9 @@ beforeEach(async () => {
 	await schema.createCollection({ slug: "posts", label: "Posts", urlPattern: "/posts/{slug}" });
 	await schema.createField("posts", { slug: "title", label: "Title", type: "string" });
 	await schema.createField("posts", { slug: "body", label: "Body", type: "portableText" });
+	// Two fields as sites have them: a copy no page reads, and one shown only as pictures.
+	await schema.createField("posts", { slug: "copy", label: "Copy", type: "portableText" });
+	await schema.createField("posts", { slug: "pictures", label: "Pictures", type: "portableText" });
 	await schema.createField("posts", {
 		slug: "layout",
 		label: "Layout",
@@ -275,7 +294,97 @@ describe("draft", () => {
 		await post("hello", { body: [text("Only in the description")] });
 		const report = await call("draft", { collection: "posts", id: "hello" });
 		site.handle = (request) => visit(request);
-		expect(report.does_not_show).toMatchObject([{ where: "body[0]" }]);
+		expect(report.fields_not_on_page).toEqual(["body"]);
+	});
+
+	describe("a field the page does not read", () => {
+		const LAYOUT = [{ _type: "text", _key: "a", _version: 1, body: [text("Visible")] }];
+		const poll = { _type: "poll", _key: "p" };
+
+		it("is named once and is no fault of the draft", async () => {
+			const gone = { ...video, asset: { _ref: "x", url: url("gone.mp4") } };
+			await post("hello", { copy: [text("Visible"), gone, poll], layout: LAYOUT });
+			const report = await call("draft", { collection: "posts", id: "hello" });
+			expect(report).toMatchObject({
+				fields_not_on_page: ["copy"],
+				does_not_show: [],
+				not_sure: [],
+				missing_files: [],
+			});
+			expect(report.result).toBe(
+				"All 2 stored elements show on the page. The page shows nothing from copy: nobody sees what is written there.",
+			);
+		});
+
+		it("is not mistaken for a field that holds one broken element", async () => {
+			await post("hello", { body: [poll], layout: LAYOUT });
+			const report = await call("draft", { collection: "posts", id: "hello" });
+			expect(report.fields_not_on_page).toEqual([]);
+			expect(report.does_not_show).toEqual([{ type: "poll", where: "body[0]" }]);
+			expect(report.result).toBe("1 of 3 stored elements put nothing on the page.");
+		});
+
+		it("is not mistaken for a layout whose only block has no component", async () => {
+			const layout = [{ _type: "forgotten", _key: "b", _version: 1, body: [text("Lost")] }];
+			await post("hello", { layout });
+			const report = await call("draft", { collection: "posts", id: "hello" });
+			expect(report.fields_not_on_page).toEqual([]);
+			expect(report.does_not_show).toMatchObject([{ type: "forgotten" }]);
+		});
+
+		it("is not mistaken for a field shown only as pictures", async () => {
+			const image = { _type: "image", _key: "i", asset: { _ref: FILE, url: url(`${FILE}.jpg`) } };
+			await post("hello", { pictures: [image, poll] });
+			const report = await call("draft", { collection: "posts", id: "hello" });
+			expect(report.fields_not_on_page).toEqual([]);
+			expect(report.does_not_show).toEqual([{ type: "poll", where: "pictures[1]" }]);
+		});
+
+		it("does not use up the marks, however long it is", async () => {
+			const copy = Array.from({ length: MAX_MARKS + 10 }, (_, index) => text(`Line ${index}`));
+			const layout = [{ ...LAYOUT[0], body: [text("Visible"), poll] }];
+			await post("hello", { copy, layout });
+			const report = await call("draft", { collection: "posts", id: "hello" });
+			expect(report.fields_not_on_page).toEqual(["copy"]);
+			expect(report.does_not_show).toEqual([{ type: "poll", where: "layout[0].body[1]" }]);
+			expect(report.result).toContain("1 of 3 stored elements");
+		});
+
+		it("is named where the entry's address leads to another page", async () => {
+			await post("hello", { body: [text("Elsewhere")] });
+			await post("moved", { body: [text("Mine")], layout: LAYOUT });
+			const report = await call("draft", { collection: "posts", id: "moved" });
+			expect(report.fields_not_on_page).toEqual(["body", "layout"]);
+			expect(report.does_not_show).toEqual([]);
+			expect(report.result).toContain("/posts/moved leads to /posts/hello");
+		});
+	});
+
+	it("says how much of a very long text it checked", async () => {
+		const body = Array.from({ length: MAX_MARKS + 10 }, (_, index) => text(`Line ${index}`));
+		await post("hello", { body });
+		const report = await call("draft", { collection: "posts", id: "hello" });
+		expect(report.result).toBe(
+			`Only the first ${MAX_MARKS} of ${MAX_MARKS + 10} elements were checked.`,
+		);
+	});
+
+	it("finds no fault in an entry without content or with blank blocks", async () => {
+		await post("hello", { body: [], copy: [] });
+		await post("blank", {
+			layout: [{ _type: "text", _key: "a", _version: 1, body: [text("")] }],
+		});
+		const reports = await Promise.all(
+			["hello", "blank"].map((id) => call("draft", { collection: "posts", id })),
+		);
+		for (const report of reports) {
+			expect(report).toMatchObject({
+				result: "The entry holds no rich text and no layout blocks.",
+				fields_not_on_page: [],
+				does_not_show: [],
+				not_sure: [],
+			});
+		}
 	});
 
 	it("names files the Media Library does not have", async () => {
@@ -296,6 +405,12 @@ describe("draft", () => {
 		const report = await call("draft", { collection: "posts", id: "hello", page: "/posts/none" });
 		expect(report.result).toContain("404");
 		expect(report.not_sure).toHaveLength(1);
+	});
+
+	it("says so when an element breaks the page while it is sent", async () => {
+		await post("hello", { body: [text("Here"), { _type: "crash", _key: "c" }] });
+		const report = await call("draft", { collection: "posts", id: "hello" });
+		expect(report.result).toContain("500 instead of showing the draft. Do not publish");
 	});
 
 	it("leaves the stored content as it was", async () => {
@@ -337,6 +452,32 @@ describe("rich-text", () => {
 		expect(report.checked_on).toBe("/posts/hello");
 	});
 
+	it("does not offer a field the page shows nothing from", async () => {
+		await post("hello", { body: [text("Published")], copy: [text("Published")] });
+		const report = await call("rich-text", { collection: "posts" });
+		expect(report.fields_not_on_page).toContain("copy");
+		expect(report.fields_not_on_page).not.toContain("body");
+		const named = [...report.elements, ...report.does_not_show, ...report.not_verified];
+		expect(named.flatMap(({ fields }: { fields: string[] }) => fields)).not.toContain("copy");
+	});
+
+	it("tells every element of every place apart in four renders", async () => {
+		await post("hello", { body: [text("Published")] });
+		let renders = 0;
+		site.handle = (request) => {
+			renders++;
+			return visit(request);
+		};
+		const report = await call("rich-text", { collection: "posts" });
+		site.handle = (request) => visit(request);
+		expect(renders).toBe(4);
+		expect(report.not_verified.map(({ fields }: { fields: string[] }) => fields)).toEqual([
+			["layout > forgotten > body"],
+			["pictures"],
+			["body", "pictures", "layout > text > body"],
+		]);
+	});
+
 	it("does not take the block added to hold an element for the element", async () => {
 		await post("hello", {});
 		const report = await call("rich-text", { collection: "posts" });
@@ -363,7 +504,7 @@ describe("rich-text", () => {
 		expect(report.not_verified).toContainEqual(
 			expect.objectContaining({ fields: ["layout > forgotten > body"], types: "every element" }),
 		);
-		// A made-up value may rightly show nothing.
+		// Values that are made up are not tried.
 		expect(report.not_verified).toContainEqual(expect.objectContaining({ types: ["map"] }));
 	});
 
