@@ -204,7 +204,7 @@ An administrator then allows the plugin's MCP tools in the admin, and again afte
 
 Both tools need the right to read drafts (`content:read_drafts`, contributor and up) and a token with `content:read` and `mcp:tools:page-check`. EmDash grants the general `mcp:tools` to administrators only, so the site also lists the plugin's own scope in its OAuth metadata, from which MCP clients take what to ask for. A client connected before that has to connect again.
 
-The page is rendered inside the running request, up to 24 times per call. No preview link is made, nothing is written and no cache keeps the result. The tools read HTML: they do not see colours, sizes or positions, and report what an island draws only in the browser as `not_sure`. An entry without a page of its own can be checked on another one through `page`.
+The page is rendered inside the running request, up to 24 times per call. No preview link is made, nothing is written and no cache keeps the result. The tools read HTML: they do not see colours, sizes or positions, nor that another site refuses to be embedded in an `iframe`, and report what an island draws only in the browser as `not_sure`. An entry without a page of its own can be checked on another one through `page`.
 
 ## Video
 

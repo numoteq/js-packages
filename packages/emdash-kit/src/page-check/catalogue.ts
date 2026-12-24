@@ -110,7 +110,7 @@ const BUILT_IN: readonly Candidate[] = [
 	},
 	{
 		type: "iframe",
-		use: "A YouTube or Vimeo video, a map or another page, by its https embed address.",
+		use: "A YouTube or Vimeo video, a map or another page, by the https address its service gives for embedding. Most ordinary page addresses refuse to be embedded and leave an empty frame, which the draft check cannot see.",
 		example: () => ({
 			_type: "iframe",
 			src: "https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ",
