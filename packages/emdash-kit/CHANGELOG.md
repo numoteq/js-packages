@@ -1,5 +1,11 @@
 # @numoteq/emdash-kit
 
+## 0.12.0
+
+### Minor Changes
+
+- 95411b1: `entryRetention()` takes a period for each collection: `entryRetention({ months: { messages: 24, ebook_leads: 36 } })`. One period for all of them works as before.
+
 ## 0.11.1
 
 ### Patch Changes
