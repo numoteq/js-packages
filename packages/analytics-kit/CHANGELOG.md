@@ -1,5 +1,32 @@
 # @numoteq/analytics-kit
 
+## 3.0.0
+
+### Major Changes
+
+- fe4e6d0: Server events always carry the whole event and sGTM alone decides by consent who gets it. **Deploy the server container rules first**: `user_data` now arrives without marketing consent too, so advertising tags must fire only with `ad_storage`, and GA4, Umami and OpenPanel must drop `user_data` and `meta_ph`.
+
+  - The hashed e-mail and phone are sent whatever the consent. Cookies and what is read from them (`client_id`, `_fbp`, `_fbc`) still follow the consent.
+  - `user_data.sha256_phone_number` is the hash of the number with the leading `+`, as Google requires and Seznam documents; it was the hash of the digits alone, which Google cannot match.
+  - New `meta_ph`, the hash of the digits alone, which Meta requires. Until now the Meta tag got no phone at all: it does not read `sha256_phone_number`.
+  - A phone without a country code (`+` or `00`) is no longer sent.
+
+- fe4e6d0: Google Ads gets nothing without marketing consent: a hit to the Google tag gateway whose `gcs` denies `ad_storage` is answered `204` in the proxy. sGTM still gets every hit. Google Ads therefore loses the cookieless pings it modelled conversions from.
+
+### Minor Changes
+
+- fe4e6d0: New `cookieScope` option of `createProxyHandler` and `createAnalytics` for a site on a domain it shares with other sites, such as `pine.plzen.eu`: the cookie cleanup expires cookies on the site's own domain, and on the parent only the exact names the site lists. Without the option nothing changes.
+- fe4e6d0: A hit is delivered even when the visitor leaves the page before sGTM answers. From compatibility date 2026-11-17 Workers cancel the request's work by default, and such hits would be lost. The handler takes the Worker's `ctx` as an optional second argument: `handler(request, ctx)`. The Astro integration passes it itself.
+- fe4e6d0: Requests for Google's scripts no longer carry the visitor's address, cookies, city or page URL, only the country and region Google needs for the consent defaults. Hits are unchanged.
+- fe4e6d0: Every failed upstream is logged, 4xx and 5xx answers of sGTM and Google included, as one structured line with `path`, `status` and `durationMs`, at most once a minute per path and status. Lost server events are logged one by one with `event`, `status` and `durationMs`. Logs no longer hold a URL's query, nor what sGTM answered. A filter on the old text `analytics upstream unavailable` needs the new one, `analytics upstream failed`.
+
+### Patch Changes
+
+- fe4e6d0: Scripts keep the same URL from page to page, so the browser caches them instead of downloading `gtag.js` (about 200 kB) again on every page. Hits still get a new URL each time.
+- fe4e6d0: The browser caches the loader for 5 minutes on every answer. Cloudflare raised it to the zone's Browser Cache TTL, 4 hours by default, on answers from the Cache API, so a published container reached some visitors hours late.
+- fe4e6d0: A server event no browser caused, such as one from a webhook, is sent as `Mozilla/5.0 (compatible; numoteq-analytics-kit)`. Umami took the runtime's own User-Agent (`node`) for a bot and dropped the event.
+- fe4e6d0: Tag Assistant and the web container's Preview can load through the proxy: Google's debug scripts, which the tag gateway answers with 400, load from `www.googletagmanager.com`, in a debugged page only.
+
 ## 2.4.0
 
 ### Minor Changes
