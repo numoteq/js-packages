@@ -37,6 +37,17 @@ const isNote = (attributes: Record<string, string>) =>
 	"data-emdash-missing-block" in attributes ||
 	("data-portabletext-unknown" in attributes && /display:\s*none/.test(attributes.style ?? ""));
 
+/**
+ * What a frame shows, also one that waits for a click or a consent with its address aside. A frame
+ * with neither is an empty area, as when the cleaning of raw HTML took its address away.
+ */
+const frameAddress = ({ src, srcdoc, ...rest }: Record<string, string>) =>
+	src ||
+	(srcdoc && "srcdoc") ||
+	Object.entries(rest).find(
+		([name, value]) => name.startsWith("data-") && /^(https?:)?\/\//.test(value),
+	)?.[1];
+
 const tidy = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /** The image file an optimised address (`/_image?href=…`, `/cdn-cgi/image/…`) was made from. */
@@ -58,6 +69,8 @@ export function readPage(html: string): PageContent {
 	let link: { href: string; file: boolean; text: string } | undefined;
 	let line = "";
 	let links: Array<Extract<Shown, { href: string }>> = [];
+	/** The open elements; `hollow` when there is an empty frame inside. */
+	const open: Array<{ size: number; seen: number; hollow: boolean }> = [];
 
 	/** A line's links follow it, so a sentence stays whole. */
 	const endLine = () => {
@@ -84,6 +97,8 @@ export function readPage(html: string): PageContent {
 					ignored++;
 					return;
 				}
+				const frameSrc = name === "iframe" ? frameAddress(attributes) : undefined;
+				open.push({ size, seen: seen.length, hollow: name === "iframe" && !frameSrc });
 				size++;
 				const { src, href, alt = "" } = attributes;
 				seen.push(`<${name} ${src ?? ""} ${href ?? ""} ${alt}>`);
@@ -96,13 +111,13 @@ export function readPage(html: string): PageContent {
 				else if (name === "br") line += " ";
 				else if (name === "a" && href) link = { href, file: "download" in attributes, text: "" };
 				else if (name === "img") add({ type: "image", src: original(src ?? ""), alt });
-				else if (name === "iframe") add({ type: "embed", src: src ?? "" });
+				else if (frameSrc) add({ type: "embed", src: frameSrc });
 				else if (name === "video" || name === "audio") media = { type: name, src: src ?? "" };
 				else if (name === "source" && media) media.src ||= src ?? "";
 			},
 			ontext(text) {
 				if (!body || ignored) return;
-				seen.push(tidy(text));
+				if (text.trim()) seen.push(tidy(text));
 				if (frame) return;
 				line += text;
 				if (link) link.text += text;
@@ -112,6 +127,14 @@ export function readPage(html: string): PageContent {
 				if (ignored) {
 					ignored--;
 					return;
+				}
+				const element = open.pop();
+				// An empty frame shows nothing, and neither does what holds nothing else.
+				if (element?.hollow && size === element.size + 1 && seen.length === element.seen + 1) {
+					size = element.size;
+					seen.length = element.seen;
+					const parent = open.at(-1);
+					if (parent) parent.hollow = true;
 				}
 				if (FRAME.has(name)) frame--;
 				else if (!frame) {

@@ -56,6 +56,27 @@ function isBlankBlock(shape: CollectionShape, block: Data): boolean {
 	);
 }
 
+/** Field types that say how a block looks or behaves, not what it says. */
+const SETTINGS = new Set(["boolean", "number", "integer", "select", "multiSelect"]);
+
+/** Whether a layout block stores nothing a visitor could miss: no text, file, link or list. */
+export const holdsNothing = (shape: CollectionShape, { type, value }: Element): boolean => {
+	const fields = shape.blocks.get(type)?.fields ?? [];
+	return Object.entries(value).every(
+		([name, stored]) =>
+			name.startsWith("_") ||
+			typeof stored === "boolean" ||
+			isBlank(stored) ||
+			fields.some((field) => field.slug === name && SETTINGS.has(field.type)),
+	);
+};
+
+/** The yes/no fields of a layout block. */
+export const switchesOf = (shape: CollectionShape, { type }: Element): string[] =>
+	(shape.blocks.get(type)?.fields ?? [])
+		.filter((field) => field.type === "boolean")
+		.map(({ slug }) => slug);
+
 /** Every layout block and rich text element of an entry; blank ones are left out. */
 export function elementsOf(shape: CollectionShape, data: Data): Element[] {
 	const richText = (value: unknown, path: Path, where: string, parent?: Element) =>
@@ -186,6 +207,10 @@ export function marked(data: Data, elements: readonly Element[]): Data {
 		data,
 	);
 }
+
+/** The entry with another value in place of an element. */
+export const replaced = (data: Data, { path }: Element, value: Data): Data =>
+	update(data, path, () => value) as Data;
 
 /** The entry with elements added at the end of one of its places for rich text. */
 export function added(

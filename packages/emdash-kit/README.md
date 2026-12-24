@@ -210,7 +210,7 @@ The site's Worker has to run EmDash's scheduled tasks (a Cron Trigger every minu
 Two read-only MCP tools for agents that edit the site through EmDash's MCP server (EmDash 1.7 or later):
 
 - `page-check__rich_text` lists what the rich text of a collection can hold, each element with the JSON to write and the fields it was seen in. It names an element only when the installed EmDash's editor or one of the site's plugins offers it, and tries it on the site's own page, in memory, before saying that it shows. Elements of a plugin whose values it would have to make up are not tried, only listed as `not_verified`.
-- `page-check__draft` renders the draft of an entry as a visitor would see it once published, and lists the text, images, videos, files, embeds and links on the page. Above all it lists the stored blocks and elements that put nothing on the page, and files the Media Library does not have.
+- `page-check__draft` renders the draft of an entry as a visitor would see it once published, and lists the text, images, videos, files, embeds and links on the page. Above all it lists the stored blocks and elements that put nothing on the page, and files the Media Library does not have. A block that shows nothing because one of its yes/no fields switches it off, or because it holds no content, is listed apart in `off_or_empty`.
 
 Both name in `fields_not_on_page` the fields a page shows nothing from: a copy of the text kept for the search, a text for another state of the entry, a field no page reads. What such a field holds is no fault of a draft, and what an agent writes there nobody sees. The check decides by a plain paragraph put into the field in memory, not by what is stored, so a field that holds nothing but a broken video stays a fault.
 

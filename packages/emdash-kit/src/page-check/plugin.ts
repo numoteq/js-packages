@@ -31,10 +31,12 @@ const RICH_TEXT = {
 const DRAFT = {
 	description:
 		"What a visitor would see on an entry's page if its draft were published: headings, text, pictures, videos, files, embeds and links in order. " +
-		"`does_not_show` lists every stored element that puts nothing on the page. " +
+		"`does_not_show` lists every stored element that puts nothing on the page though it should. " +
 		"Call it after saving a draft and before content_publish; publish only when nothing is listed there. " +
 		"`fields_not_on_page` names fields the page shows nothing from, not even a plain paragraph, so nobody sees what you write there. " +
 		"What they already hold is no fault of the draft. " +
+		"Neither are the blocks in `off_or_empty`, which show nothing because somebody switched them off or left them empty: " +
+		"it is a fault only when the one you worked on is there. " +
 		"It reads the page's HTML, so it says nothing about colours, sizes or positions. Changes nothing.",
 	input: z.object({
 		collection,

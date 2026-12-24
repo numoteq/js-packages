@@ -171,7 +171,7 @@ export async function richTextElements(
 		fields_not_on_page: [],
 		does_not_show: [],
 		not_verified: [],
-		checked_on: (entry && path) ?? null,
+		checked_on: shownOn ?? (entry && path) ?? null,
 	};
 	const unverified = (reason: string, fields: string[], types: string[]) => {
 		if (fields.length === 0 || types.length === 0) return;

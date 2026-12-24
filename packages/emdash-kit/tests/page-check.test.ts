@@ -45,6 +45,12 @@ const file = {
 	file: { filename: "price.pdf", url: url(`${FILE}.pdf`), size: 10 },
 };
 
+const frame = (attributes: string, key: string): Data => ({
+	_type: "htmlBlock",
+	_key: key,
+	html: `<iframe ${attributes}></iframe>`,
+});
+
 /** A small site: some elements have a renderer, the rest leave the library's hidden note. */
 const RENDERERS: Record<string, (value: Data) => string> = {
 	block: (value) =>
@@ -56,6 +62,8 @@ const RENDERERS: Record<string, (value: Data) => string> = {
 		return `<a href="${href}" download>${filename}</a>`;
 	},
 	break: () => "<hr>",
+	// EmDash's cleaning of the markup can take a frame's address away.
+	htmlBlock: (value) => `<div>\n${value.html}\n</div>`,
 	map: () => {
 		throw new Error("Invalid address");
 	},
@@ -94,7 +102,12 @@ async function postPage(slug: string): Promise<Response> {
 		({ title, body, layout, pictures } = JSON.parse(data));
 	}
 	const blocks = ((parse(layout) ?? []) as Data[])
-		.map((block) => (block._type === "text" ? `<section>${richText(block.body)}</section>` : ""))
+		.map((block) => {
+			if (block._type === "text") return `<section>${richText(block.body)}</section>`;
+			if (block._type === "banner" && block.visible)
+				return `<a href="${block.cta_href}">${block.cta_label}</a>`;
+			return "";
+		})
 		.join("");
 	const photos = ((parse(pictures) ?? []) as Data[])
 		.map((each) => (each._type === "image" ? `<img src="${(each.asset as Data).url}">` : ""))
@@ -199,6 +212,30 @@ beforeEach(async () => {
 		label: "A block the site has no component for",
 		fields: [{ slug: "body", label: "Body", type: "portableText" }],
 	});
+	// Shown only when the editor switches it on.
+	await new BlockTypeRegistry(db).createBlockType({
+		slug: "banner",
+		label: "Banner",
+		fields: [
+			{ slug: "cta_label", label: "Label", type: "string" },
+			{ slug: "cta_href", label: "Link", type: "url" },
+			{ slug: "wide", label: "Wide", type: "boolean" },
+			{ slug: "visible", label: "Visible", type: "boolean" },
+		],
+	});
+	// Shows a field of the entry; stores nothing but its look.
+	await new BlockTypeRegistry(db).createBlockType({
+		slug: "facts",
+		label: "Facts",
+		fields: [
+			{
+				slug: "look",
+				label: "Look",
+				type: "select",
+				validation: { options: ["plain", "boxed"] },
+			},
+		],
+	});
 	await schema.createCollection({ slug: "posts", label: "Posts", urlPattern: "/posts/{slug}" });
 	await schema.createField("posts", { slug: "title", label: "Title", type: "string" });
 	await schema.createField("posts", { slug: "body", label: "Body", type: "portableText" });
@@ -209,7 +246,7 @@ beforeEach(async () => {
 		slug: "layout",
 		label: "Layout",
 		type: "blocks",
-		validation: { allowedTypes: ["text", "forgotten"] },
+		validation: { allowedTypes: ["text", "forgotten", "banner", "facts"] },
 	});
 	await schema.createCollection({ slug: "notes", label: "Notes" });
 	await schema.createField("notes", { slug: "body", label: "Body", type: "portableText" });
@@ -295,6 +332,70 @@ describe("draft", () => {
 		const report = await call("draft", { collection: "posts", id: "hello" });
 		site.handle = (request) => visit(request);
 		expect(report.fields_not_on_page).toEqual(["body"]);
+	});
+
+	describe("a block that shows nothing by the editor's choice", () => {
+		const banner = {
+			_type: "banner",
+			_key: "b",
+			_version: 1,
+			cta_label: "Tickets",
+			cta_href: "/tickets",
+		};
+
+		it("is listed apart when one of its switches is off", async () => {
+			await post("hello", {
+				body: [text("Seen")],
+				layout: [{ ...banner, wide: false, visible: false }],
+			});
+			const report = await call("draft", { collection: "posts", id: "hello" });
+			expect(report).toMatchObject({
+				does_not_show: [],
+				not_sure: [],
+				fields_not_on_page: [],
+				off_or_empty: [{ type: "banner", where: "layout[0]", why: "`visible` is off" }],
+			});
+			expect(report.result).toBe(
+				"All other 1 stored elements show on the page. 1 blocks are switched off or empty, see off_or_empty.",
+			);
+		});
+
+		it("is listed apart when it holds nothing of its own", async () => {
+			const facts = { _type: "facts", _key: "f", _version: 1, look: "boxed" };
+			await post("hello", { body: [text("Seen")], layout: [facts] });
+			const report = await call("draft", { collection: "posts", id: "hello" });
+			expect(report).toMatchObject({
+				does_not_show: [],
+				off_or_empty: [{ type: "facts", where: "layout[0]", why: "It holds no content" }],
+			});
+		});
+
+		it("is not mistaken for a block that is broken whatever its switches say", async () => {
+			const lost = { _type: "forgotten", _key: "l", _version: 1, body: [text("Lost words")] };
+			await post("hello", { body: [text("Seen")], layout: [{ ...banner, visible: false }, lost] });
+			const report = await call("draft", { collection: "posts", id: "hello" });
+			expect(report.does_not_show).toMatchObject([{ type: "forgotten", where: "layout[1]" }]);
+			expect(report.off_or_empty).toMatchObject([{ type: "banner", where: "layout[0]" }]);
+			expect(report.result).toContain("1 of 3 stored elements put nothing on the page");
+		});
+	});
+
+	it("does not take a frame without an address for shown", async () => {
+		await post("hello", {
+			body: [
+				text("Seen"),
+				frame('width="1600" height="900"', "empty"),
+				{ _type: "break", _key: "line" },
+				frame(`src="${youtube.src}"`, "full"),
+				frame(`data-src="${youtube.src}"`, "lazy"),
+			],
+		});
+		const report = await call("draft", { collection: "posts", id: "hello" });
+		expect(report.does_not_show).toMatchObject([{ type: "htmlBlock", where: "body[1]" }]);
+		expect(report.on_page.filter(({ type }: { type: string }) => type === "embed")).toEqual([
+			{ type: "embed", src: youtube.src },
+			{ type: "embed", src: youtube.src },
+		]);
 	});
 
 	describe("a field the page does not read", () => {
@@ -452,6 +553,12 @@ describe("rich-text", () => {
 		expect(report.checked_on).toBe("/posts/hello");
 	});
 
+	it("names the page that answered, after the site's redirects", async () => {
+		await post("hello", { body: [text("Published")] });
+		const report = await call("rich-text", { collection: "posts", page: "/old" });
+		expect(report.checked_on).toBe("/posts/hello");
+	});
+
 	it("does not offer a field the page shows nothing from", async () => {
 		await post("hello", { body: [text("Published")], copy: [text("Published")] });
 		const report = await call("rich-text", { collection: "posts" });
@@ -491,14 +598,7 @@ describe("rich-text", () => {
 		await post("hello", { body: [text("Published")] });
 		const report = await call("rich-text", { collection: "posts" });
 
-		expect(namesIn(report.does_not_show)).toEqual([
-			"image",
-			"gallery",
-			"table",
-			"code",
-			"buttons",
-			"htmlBlock",
-		]);
+		expect(namesIn(report.does_not_show)).toEqual(["image", "gallery", "table", "code", "buttons"]);
 		expect(namesIn(report.elements)).not.toContain("poll");
 		// The block without a component says nothing about the elements inside it.
 		expect(report.not_verified).toContainEqual(

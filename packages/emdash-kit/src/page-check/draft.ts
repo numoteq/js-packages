@@ -6,9 +6,12 @@ import {
 	elementsOf,
 	excerpt,
 	hasMark,
+	holdsNothing,
 	mark,
 	marked,
 	MAX_MARKS,
+	replaced,
+	switchesOf,
 	without,
 	type Element,
 } from "./edit.js";
@@ -145,6 +148,40 @@ async function findSilent(
 const outermost = (elements: readonly Element[]) =>
 	elements.filter(({ parent }) => !parent || !elements.includes(parent));
 
+/**
+ * Why a block without a trace on the page is no fault of the draft: it holds nothing that could
+ * show, or somebody switched it off, and it shows once one of its yes/no fields is turned over.
+ */
+async function byChoice(
+	shape: CollectionShape,
+	silent: readonly Element[],
+	data: Data,
+	base: RenderedPage,
+	render: RenderData,
+): Promise<Map<Element, string>> {
+	const layouts = new Set(
+		shape.fields.filter(({ type }) => type === "blocks").map(({ slug }) => slug),
+	);
+	const blocks = silent.filter((each) => !each.parent && layouts.has(fieldOf(each)));
+	const reasons = new Map<Element, string>();
+	const switches: Array<[Element, string]> = [];
+	for (const block of blocks) {
+		if (holdsNothing(shape, block)) reasons.set(block, "It holds no content");
+		else for (const name of switchesOf(shape, block)) switches.push([block, name]);
+	}
+	const { size } = readPage(base.html);
+	await Promise.all(
+		switches.slice(0, MAX_RENDERS).map(async ([block, name]) => {
+			const on = Boolean(block.value[name]);
+			const page = await render(replaced(data, block, { ...block.value, [name]: !on }));
+			if (page.status === 200 && readPage(page.html).size > size) {
+				reasons.set(block, `\`${name}\` is ${on ? "on" : "off"}`);
+			}
+		}),
+	);
+	return reasons;
+}
+
 const STORED_URL = /\/_emdash\/api\/media\/file\/([^"'\s?#\\]+)/g;
 
 /** Files the draft names that the Media Library does not have. */
@@ -189,6 +226,7 @@ export interface DraftReport {
 	fields_not_on_page: string[];
 	does_not_show: Array<{ type: string; where: string; text?: string }>;
 	not_sure: Array<{ type: string; where: string; text?: string }>;
+	off_or_empty: Array<{ type: string; where: string; text?: string; why: string }>;
 	missing_files: string[];
 	on_page: Shown[];
 	on_page_cut?: string;
@@ -224,6 +262,7 @@ export async function checkDraft(
 			fields_not_on_page: [],
 			does_not_show: [],
 			not_sure: stored.slice(0, MAX_SHOWN).map(describe),
+			off_or_empty: [],
 			missing_files: await missingFiles(entry.data),
 			on_page: [],
 		};
@@ -242,8 +281,13 @@ export async function checkDraft(
 			.every((each) => verdict.silent.includes(each)),
 	);
 	unread.push(...(await unreadFields(shape, entry.data, silentLayouts, rendered, render)));
-	const elements = checked.filter(outside(unread));
-	const silent = verdict.silent.filter(outside(unread));
+	const quiet = verdict.silent.filter(outside(unread));
+	const chosen = await byChoice(shape, quiet, entry.data, base, render);
+	const silent = quiet.filter((each) => !chosen.has(each));
+	const elements = checked.filter(
+		(each) =>
+			outside(unread)(each) && !chosen.has(each) && !(each.parent && chosen.has(each.parent)),
+	);
 	const unclear = verdict.unclear.filter(outside(unread));
 
 	const { shown } = readPage(base.html);
@@ -259,8 +303,12 @@ export async function checkDraft(
 		problems.length > 0
 			? `${problems.join("; ")}.`
 			: elements.length > 0
-				? `All ${elements.length} stored elements show on the page.`
-				: unread.length === 0 && "The entry holds no rich text and no layout blocks.";
+				? `All ${chosen.size > 0 ? "other " : ""}${elements.length} stored elements show on the page.`
+				: unread.length === 0 &&
+					chosen.size === 0 &&
+					"The entry holds no rich text and no layout blocks.";
+	const apart =
+		chosen.size > 0 && `${chosen.size} blocks are switched off or empty, see off_or_empty.`;
 	const hidden =
 		unread.length > 0 &&
 		`The page shows nothing from ${unread.join(", ")}: nobody sees what is written there.`;
@@ -272,10 +320,11 @@ export async function checkDraft(
 	return {
 		page: base.path,
 		showing,
-		result: [summary, hidden, elsewhere].filter(Boolean).join(" "),
+		result: [summary, apart, hidden, elsewhere].filter(Boolean).join(" "),
 		fields_not_on_page: unread,
 		does_not_show: silent.map(describe),
 		not_sure: unclear.map(describe),
+		off_or_empty: Array.from(chosen, ([block, why]) => ({ ...describe(block), why })),
 		missing_files: missing,
 		on_page: shown.slice(0, MAX_SHOWN).map(clip),
 		...(shown.length > MAX_SHOWN && {
