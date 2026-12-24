@@ -1,5 +1,11 @@
 # @numoteq/emdash-kit
 
+## 0.6.1
+
+### Patch Changes
+
+- 994a462: A social image or icon whose `?v=` is not the version that answers is cached for a minute instead of a day. While a deploy rolls out, the earlier version can still answer a new URL, and its drawing used to stay there for a day.
+
 ## 0.6.0
 
 ### Minor Changes
