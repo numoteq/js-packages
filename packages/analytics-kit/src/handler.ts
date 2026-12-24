@@ -278,8 +278,10 @@ const serveLoader = Effect.fn("analytics.loader")(function* (request: Request) {
 				redirect: "manual",
 			})
 			.pipe(
+				// Now and then the gateway sends to Google's own address instead of answering. A browser
+				// that followed would leave the site's domain, or a blocker would stop it.
 				Effect.filterOrFail(
-					(response) => response.status < 500,
+					({ status }) => status < 300 || (status >= 400 && status < 500),
 					({ status }) => new UpstreamUnavailable({ reason: `HTTP ${status}`, status }),
 				),
 			);

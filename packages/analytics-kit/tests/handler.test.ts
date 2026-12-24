@@ -226,6 +226,19 @@ describe("handle", () => {
 			}),
 		);
 
+		it.effect("does not send the browser to Google when the gateway redirects", () =>
+			Effect.gen(function* () {
+				const headers = { location: "https://www.googletagmanager.com/gtm.js" };
+				const fake = upstream(() =>
+					fake.calls.length === 1 ? new Response(null, { status: 302, headers }) : script(),
+				);
+				const fiber = yield* Effect.forkChild(run(new Request(`${origin}${loader}`), fake));
+				yield* TestClock.adjust("1 second");
+				expect(status(yield* Fiber.join(fiber))).toBe(200);
+				expect(fake.calls).toHaveLength(2);
+			}),
+		);
+
 		it.effect("recovers when a retry succeeds", () =>
 			Effect.gen(function* () {
 				const fake = upstream(() =>
