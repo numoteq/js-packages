@@ -1,7 +1,7 @@
 {
 	"name": "@numoteq/emdash-kit",
 	"version": "0.10.0",
-	"description": "Server pieces for EmDash sites on Cloudflare Workers: signed social images drawn by Takumi with the site's own stylesheet and fonts, favicons derived from the admin's favicon, files to download in rich text, video embeds that load on click, a limit on the image sizes Cloudflare bills, a record of cookie choices, and deletion of old enquiries",
+	"description": "Server pieces for EmDash sites on Cloudflare Workers: signed social images drawn by Takumi with the site's own stylesheet and fonts, favicons derived from the admin's favicon, files to download in rich text, video embeds that load on click, a limit on the image sizes Cloudflare bills, records of cookie choices and newsletter consents, and deletion of old enquiries",
 	"keywords": [
 		"astro",
 		"cloudflare-workers",
@@ -73,6 +73,10 @@
 		"./images/endpoint": {
 			"types": "./dist/images/endpoint.d.mts",
 			"default": "./dist/images/endpoint.mjs"
+		},
+		"./newsletter-consents": {
+			"types": "./dist/newsletter-consents.d.mts",
+			"import": "./dist/newsletter-consents.mjs"
 		},
 		"./page-check": {
 			"types": "./dist/page-check/index.d.mts",

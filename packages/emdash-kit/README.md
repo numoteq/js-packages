@@ -7,6 +7,7 @@ Server pieces for [EmDash](https://emdashcms.com) sites on Astro and Cloudflare 
 - `@numoteq/emdash-kit/entry-retention`: deletes old entries of the collections you name, such as enquiries, for good, once a day.
 - `@numoteq/emdash-kit/file-block`: the `file` block of the rich text editor, a document picked from the Media Library to download.
 - `@numoteq/emdash-kit/images`: a limit on the sizes the site's images exist in, and so on what Cloudflare Images bills.
+- `@numoteq/emdash-kit/newsletter-consents`: the proof of every consent to a newsletter, in the site's own database.
 - `@numoteq/emdash-kit/page-check`: two MCP tools for agents that edit the site: what its rich text can hold, and what a draft really shows on its page.
 - `@numoteq/emdash-kit/video`: YouTube and Vimeo embeds that load nothing from those services before the visitor plays the video.
 - `@numoteq/emdash-kit/visitor-choices`: a record of every cookie choice made in the site's c15t banner, with the text the visitor saw, in the site's own database.
@@ -198,12 +199,57 @@ emdash({ plugins: [entryRetention({ collections: ["messages"], months: 24 })] })
 
 - **For good.** An entry goes whatever its status, from the trash too, with its revisions, comments, SEO data and everything else EmDash deletes with it. The plugin also clears what EmDash leaves behind: the entry's title in the index of media usage, and revisions of a deletion that failed halfway. Backups are out of its reach: D1's Time Travel keeps 30 days, and EmDash's own backups and exports live elsewhere.
 - **Only what you list.** No other collection is touched. A listed collection that does not exist is logged as an error on every run and nothing is deleted for it. Options that make no sense, such as `months: 0`, fail the build.
-- **Do not list proof of consent.** A collection that proves who agreed to a newsletter has to outlive the enquiry it came with.
+- **Do not list proof of consent.** `newsletter_consents` ([Newsletter consents](#newsletter-consents)) has to outlive the enquiry it came with.
 - **In batches.** One run deletes at most 150 entries of a collection and logs a warning when more are due; the next night goes on.
 - **Logs** say how many entries of which collection were deleted, nothing about whose they were.
 - **Hooks of other plugins** (`content:afterDelete`) and the page cache hear nothing of the deletion, so a collection with public pages does not belong here.
 
 The site's Worker has to run EmDash's scheduled tasks (a Cron Trigger every minute), as for scheduled publishing.
+
+## Newsletter consents
+
+Who sends a newsletter has to be able to prove that each person agreed to it, and an enquiry with a ticked box is no proof: it is deleted one day, and it does not say what the box said. The form's action stores each consent as an entry of its own:
+
+```ts
+import { storeNewsletterConsent } from "@numoteq/emdash-kit/newsletter-consents";
+
+if (input.newsletter) {
+	await storeNewsletterConsent({
+		submissionId: input.submissionId,
+		email: input.email,
+		form: "contact",
+		shown: input.consent, // { wording, page }, sent by the form with the ticked box
+	});
+}
+```
+
+The site has the collection `newsletter_consents`, in its seed and in production, with a label in the language of its admin:
+
+```json
+{
+	"slug": "newsletter_consents",
+	"label": "Newsletter consents",
+	"labelSingular": "Newsletter consent",
+	"icon": "check-square",
+	"supports": [],
+	"routable": false,
+	"titleField": "email",
+	"dateField": "given_at",
+	"fields": [
+		{ "slug": "email", "label": "E-mail", "type": "string", "required": true },
+		{ "slug": "wording", "label": "Exact wording", "type": "text", "required": true },
+		{ "slug": "given_at", "label": "When", "type": "datetime", "required": true },
+		{ "slug": "form", "label": "Form", "type": "string", "required": true },
+		{ "slug": "page", "label": "Page", "type": "string", "required": true }
+	]
+}
+```
+
+- **The wording comes from the page.** The form sends the words it rendered next to the box, so the record holds what the visitor read even when an editor has changed them since. The box starts empty.
+- **Before anything that ends a repeated request.** The submission ID makes a repeated call harmless, so a retry of the form gives a record that failed another try.
+- **Never in the way.** The call does not throw. A consent that could not be stored, or came without its wording, leaves one log line, `newsletter_consent_not_stored`, with the submission's ID and no personal data, and the call returns `false`.
+- **Nothing more is stored:** no IP address, no browser and no link to the enquiry.
+- **Retention is the site's.** The proof is needed as long as the newsletter goes out and for the limitation period after, and only the site knows when somebody unsubscribed.
 
 ## Page check
 
