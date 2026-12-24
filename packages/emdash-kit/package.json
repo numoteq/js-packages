@@ -1,6 +1,6 @@
 {
 	"name": "@numoteq/emdash-kit",
-	"version": "0.9.0",
+	"version": "0.10.0",
 	"description": "Server pieces for EmDash sites on Cloudflare Workers: signed social images drawn by Takumi with the site's own stylesheet and fonts, favicons derived from the admin's favicon, files to download in rich text, video embeds that load on click, a limit on the image sizes Cloudflare bills, a record of cookie choices, and deletion of old enquiries",
 	"keywords": [
 		"astro",
