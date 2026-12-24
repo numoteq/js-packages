@@ -4,10 +4,12 @@ Server pieces for [EmDash](https://emdashcms.com) sites on Astro and Cloudflare 
 
 - `@numoteq/emdash-kit/social-image`: the image a share of a page shows, drawn by [Takumi](https://takumi.kane.tw) from the site's own card component, stylesheet and fonts, behind a signed URL.
 - `@numoteq/emdash-kit/favicon`: every icon a site needs, drawn from the favicon in the admin (Settings > General).
+- `@numoteq/emdash-kit/entry-retention`: deletes old entries of the collections you name, such as enquiries, for good, once a day.
 - `@numoteq/emdash-kit/file-block`: the `file` block of the rich text editor, a document picked from the Media Library to download.
 - `@numoteq/emdash-kit/images`: a limit on the sizes the site's images exist in, and so on what Cloudflare Images bills.
 - `@numoteq/emdash-kit/page-check`: two MCP tools for agents that edit the site: what its rich text can hold, and what a draft really shows on its page.
 - `@numoteq/emdash-kit/video`: YouTube and Vimeo embeds that load nothing from those services before the visitor plays the video.
+- `@numoteq/emdash-kit/visitor-choices`: a record of every cookie choice made in the site's c15t banner, with the text the visitor saw, in the site's own database.
 
 The design stays with the site: the card is the site's own JSX with its own classes and the data it reads itself, and files and videos are rendered by the site's own components.
 
@@ -183,6 +185,26 @@ Two things to check on a site before turning it on:
 - **Crops belong to CSS.** The endpoint always serves the whole image, so a `width` and `height` in another ratio than the original no longer crop it. Astro's layout styles (`object-fit: cover`) crop such an image; one without them needs `object-fit` of its own, or it looks stretched.
 - **An image needs a width from the page.** With both `width: auto` and `height: auto` the browser derives the size from the file, and an original narrower than the printed width comes out smaller than intended. Set the width or the height in CSS, or a `max-width` on a wrapper.
 
+## Entry retention
+
+Enquiries hold personal data, and nothing in EmDash deletes them. This plugin deletes the entries of the listed collections a number of calendar months after they were created, every night at 03:37 UTC:
+
+```js
+// astro.config.mjs
+import { entryRetention } from "@numoteq/emdash-kit/entry-retention";
+
+emdash({ plugins: [entryRetention({ collections: ["messages"], months: 24 })] });
+```
+
+- **For good.** An entry goes whatever its status, from the trash too, with its revisions, comments, SEO data and everything else EmDash deletes with it. The plugin also clears what EmDash leaves behind: the entry's title in the index of media usage, and revisions of a deletion that failed halfway. Backups are out of its reach: D1's Time Travel keeps 30 days, and EmDash's own backups and exports live elsewhere.
+- **Only what you list.** No other collection is touched. A listed collection that does not exist is logged as an error on every run and nothing is deleted for it. Options that make no sense, such as `months: 0`, fail the build.
+- **Do not list proof of consent.** A collection that proves who agreed to a newsletter has to outlive the enquiry it came with.
+- **In batches.** One run deletes at most 150 entries of a collection and logs a warning when more are due; the next night goes on.
+- **Logs** say how many entries of which collection were deleted, nothing about whose they were.
+- **Hooks of other plugins** (`content:afterDelete`) and the page cache hear nothing of the deletion, so a collection with public pages does not belong here.
+
+The site's Worker has to run EmDash's scheduled tasks (a Cron Trigger every minute), as for scheduled publishing.
+
 ## Page check
 
 Two read-only MCP tools for agents that edit the site through EmDash's MCP server (EmDash 1.7 or later):
@@ -218,3 +240,53 @@ The thumbnail comes from the site itself, through one route:
 // src/pages/video-thumbnail/[id].jpg.ts
 export { youtubeThumbnail as GET } from "@numoteq/emdash-kit/video";
 ```
+
+## Visitor choices
+
+Who asks for consent has to be able to prove it. c15t keeps the choice in the browser only; this module stores each one as a row in the site's own D1, with the exact text the banner and the dialog showed. c15t runs in its `local()` mode, as before.
+
+```js
+// astro.config.mjs
+import { visitorChoices } from "@numoteq/emdash-kit/visitor-choices";
+
+emdash({ plugins: [visitorChoices()] });
+```
+
+```ts
+// the module c15t's `clientEntrypoint` names
+import { recordChoices } from "@numoteq/emdash-kit/visitor-choices/client";
+import { getConsentClient } from "c15t/astro/client";
+
+export default { callbacks: recordChoices(getConsentClient) } satisfies C15tClientOptionsExtension;
+```
+
+```astro
+---
+// the layout with the banner
+import { visitorChoiceText } from "@numoteq/emdash-kit/visitor-choices/text"
+
+const choiceText = await visitorChoiceText({
+  language: "cs",
+  title: info.cookie_banner_title,
+  text: info.cookie_banner_text, // a string or rich text
+  dialog: info.cookie_dialog_text,
+  messages: cookieConsent.i18n.messages.cs, // c15t's wording
+  categories: cookieConsent.consentCategories,
+  accept: "Souhlasím", // only when the banner's button says something else than `common.acceptAll`
+})
+---
+<Fragment set:html={choiceText} />
+```
+
+The dialog should show the visitor the ID of their choice, `getConsentClient()?.getConsent().subject?.subjectId`: it is the only way to find their records. The site can also set `acknowledgeNoRecords: true` in `local()`, which silences c15t's warning that nobody keeps records.
+
+- **What is stored.** The random ID c15t gave the browser, the time by the visitor's clock and by the server's, the action (`accept`, `reject`, `custom`), what was allowed, whether in the banner or in the dialog, the host and the ID of the text. No IP address and no browser. Each version of the text is stored once.
+- **Proof of the text.** The page carries its text signed with a key derived from `EMDASH_ENCRYPTION_KEY`, and the browser sends it back with the choice. So the record holds what that very page said, even when it came from a cache and an editor has changed the text since. A text the site did not sign is not stored; the choice is. A rotated key keeps working as long as the old one stays in the list.
+- **Never in the way.** c15t applies the choice first and nothing waits for the record. A choice the server did not get stays in `localStorage` and goes again on the next pages, for 30 days. Without the key, choices are recorded without their text and the Worker logs an error. Only a visitor with storage blocked, whose single request fails, stays without a record.
+- **Earlier choices.** A choice made before the site kept records is handed over on the visitor's next page, with its original time and the action `earlier`. Nobody is asked again.
+- **In the admin.** Administrators, and nobody below, find the records by the visitor's ID under _Cookie choices_, see which choice withdrew what, and can delete them all. `visitorChoices({ labels })` translates the page.
+- **Retention.** Every night at 03:17 UTC, records older than 4 years are deleted: c15t keeps a choice for a year, and the limitation period (§ 30 of the Czech Act 250/2016) is three. One run deletes at most 10,000.
+- **Insert only.** A repeated request changes nothing, and nobody can rewrite a record. The browser reports the choice, though, so somebody can send an invented one under an ID of their own; EmDash refuses requests from other sites' pages.
+- **Names.** `visitor-choices` is on none of the ad blockers' lists (EasyList, EasyPrivacy, EasyList Cookie, uBlock, AdGuard, Brave; December 2026). Names with `consent` or `cookie` are.
+
+The site's list of cookies has to name the `localStorage` entries `visitor-choices` and `visitor-choices:…` as necessary.

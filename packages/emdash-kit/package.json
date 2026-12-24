@@ -1,10 +1,11 @@
 {
 	"name": "@numoteq/emdash-kit",
 	"version": "0.8.0",
-	"description": "Server pieces for EmDash sites on Cloudflare Workers: signed social images drawn by Takumi with the site's own stylesheet and fonts, favicons derived from the admin's favicon, files to download in rich text, video embeds that load on click, and a limit on the image sizes Cloudflare bills",
+	"description": "Server pieces for EmDash sites on Cloudflare Workers: signed social images drawn by Takumi with the site's own stylesheet and fonts, favicons derived from the admin's favicon, files to download in rich text, video embeds that load on click, a limit on the image sizes Cloudflare bills, a record of cookie choices, and deletion of old enquiries",
 	"keywords": [
 		"astro",
 		"cloudflare-workers",
+		"consent",
 		"emdash",
 		"favicon",
 		"file-download",
@@ -37,6 +38,14 @@
 	"type": "module",
 	"sideEffects": false,
 	"exports": {
+		"./entry-retention": {
+			"types": "./dist/entry-retention/index.d.mts",
+			"import": "./dist/entry-retention/index.mjs"
+		},
+		"./entry-retention/plugin": {
+			"types": "./dist/entry-retention/plugin.d.mts",
+			"import": "./dist/entry-retention/plugin.mjs"
+		},
 		"./social-image": {
 			"types": "./dist/social-image.d.mts",
 			"import": "./dist/social-image.mjs"
@@ -80,6 +89,22 @@
 		"./video": {
 			"types": "./dist/video.d.mts",
 			"import": "./dist/video.mjs"
+		},
+		"./visitor-choices": {
+			"types": "./dist/visitor-choices/index.d.mts",
+			"import": "./dist/visitor-choices/index.mjs"
+		},
+		"./visitor-choices/client": {
+			"types": "./dist/visitor-choices/client.d.mts",
+			"import": "./dist/visitor-choices/client.mjs"
+		},
+		"./visitor-choices/plugin": {
+			"types": "./dist/visitor-choices/plugin.d.mts",
+			"import": "./dist/visitor-choices/plugin.mjs"
+		},
+		"./visitor-choices/text": {
+			"types": "./dist/visitor-choices/text.d.mts",
+			"import": "./dist/visitor-choices/text.mjs"
 		}
 	},
 	"publishConfig": {

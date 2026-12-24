@@ -3,6 +3,8 @@ import { defineConfig } from "tsdown";
 // Astro's virtual modules and the Workers runtime module resolve in the site's own build.
 export default defineConfig({
 	entry: {
+		"entry-retention/index": "src/entry-retention/index.ts",
+		"entry-retention/plugin": "src/entry-retention/plugin.ts",
 		"social-image": "src/social-image.tsx",
 		favicon: "src/favicon.tsx",
 		"file-block/index": "src/file-block/index.ts",
@@ -14,6 +16,10 @@ export default defineConfig({
 		"page-check/plugin": "src/page-check/plugin.ts",
 		"page-check/middleware": "src/page-check/middleware.ts",
 		video: "src/video.ts",
+		"visitor-choices/index": "src/visitor-choices/index.ts",
+		"visitor-choices/client": "src/visitor-choices/client.ts",
+		"visitor-choices/plugin": "src/visitor-choices/plugin.ts",
+		"visitor-choices/text": "src/visitor-choices/text.ts",
 	},
 	format: "esm",
 	dts: true,

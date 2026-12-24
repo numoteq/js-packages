@@ -1,7 +1,7 @@
 import type { APIRoute } from "astro";
 import { env } from "cloudflare:workers";
-import { Config, Context, Effect, Layer, Option, Redacted, Result, Schema } from "effect";
-import { Kdf, Mac, SecureRandom } from "effect/crypto";
+import { Context, Effect, Layer, Option, Result, Schema } from "effect";
+import { Mac } from "effect/crypto";
 import { Hex } from "effect/encoding";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import type { ReactElement } from "react";
@@ -20,8 +20,8 @@ import {
 	edgeCached,
 	notFound,
 	takumi,
-	workerConfig,
 } from "./internal/platform.js";
+import { signingKeys, signingLayer } from "./internal/signing.js";
 
 export type { FallbackFont } from "./internal/fonts.js";
 export type { Media } from "./internal/media.js";
@@ -113,8 +113,6 @@ class CardFailed extends Schema.TaggedError<CardFailed>()("EmdashKit.CardFailed"
 }) {}
 
 const encoder = new TextEncoder();
-// The derived key is for this purpose only; EmDash encrypts plugin secrets with the key itself.
-const KEY_INFO = encoder.encode("@numoteq/emdash-kit/social-image");
 
 /** HMAC over an image's params and version, with a key derived from EmDash's encryption key. */
 class Signer extends Context.Service<
@@ -127,32 +125,16 @@ class Signer extends Context.Service<
 	static readonly layer = Layer.effect(
 		Signer,
 		Effect.gen(function* () {
-			const kdf = yield* Kdf.Kdf;
 			const mac = yield* Mac.Mac;
-			const secret = yield* Config.option(Config.Redacted("EMDASH_ENCRYPTION_KEY")).pipe(
-				Effect.orElseSucceed(() => Option.none()),
-			);
-			const key = yield* Option.match(secret, {
-				onNone: () =>
-					Effect.logWarning(
-						"EMDASH_ENCRYPTION_KEY is not set: pages go without a social image",
-					).pipe(Effect.as(Option.none<Mac.Key>())),
-				onSome: (value) =>
-					Effect.gen(function* () {
-						// Rotation prepends the new key; the first one signs.
-						const [primary = ""] = Redacted.value(value).split(",");
-						const bytes = yield* kdf.derive(Kdf.hkdfSha256, encoder.encode(primary), {
-							salt: new Uint8Array(),
-							info: KEY_INFO,
-							length: 32,
-						});
-						return Option.some<Mac.Key>(yield* Mac.key(Mac.hmacSha256, bytes));
-					}).pipe(Effect.orDie),
-			});
-			const withKey: Effect.Effect<Mac.Key, Unavailable> = Option.match(key, {
-				onNone: () => Effect.fail(new Unavailable({ reason: "no EMDASH_ENCRYPTION_KEY" })),
-				onSome: (value) => Effect.succeed(value),
-			});
+			const [primary] = yield* signingKeys("social-image");
+			if (!primary) {
+				yield* Effect.logWarning(
+					"EMDASH_ENCRYPTION_KEY is not set: pages go without a social image",
+				);
+			}
+			const withKey: Effect.Effect<Mac.Key, Unavailable> = primary
+				? Effect.succeed(primary)
+				: Effect.fail(new Unavailable({ reason: "no EMDASH_ENCRYPTION_KEY" }));
 			return {
 				sign: (data) =>
 					withKey.pipe(
@@ -170,13 +152,7 @@ class Signer extends Context.Service<
 					),
 			};
 		}),
-	).pipe(
-		Layer.provide([
-			Kdf.layerWebCrypto,
-			Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
-		]),
-		Layer.provide(workerConfig),
-	);
+	).pipe(Layer.provide(signingLayer));
 }
 
 interface VersionMetadata {
