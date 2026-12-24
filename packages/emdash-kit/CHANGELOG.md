@@ -1,5 +1,11 @@
 # @numoteq/emdash-kit
 
+## 0.12.1
+
+### Patch Changes
+
+- 4d12200: A cookie choice made more than 30 days before the site started to keep records is recorded too. `recordChoices()` counted the month it keeps an unsent choice for from the choice itself, so it dropped such a choice instead of sending it.
+
 ## 0.12.0
 
 ### Minor Changes
