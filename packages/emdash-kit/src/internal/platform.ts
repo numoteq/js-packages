@@ -108,6 +108,14 @@ export class MediaStorage extends Context.Service<
 export const IMMUTABLE = "public, max-age=31536000, immutable";
 /** A day, for a URL without a version (`/favicon.ico`). */
 export const ONE_DAY = "public, max-age=86400";
+/**
+ * A minute, for a URL that carries another version than the one that answers. Cloudflare can serve
+ * two Worker versions side by side: every deploy takes seconds to reach all locations, and a gradual
+ * one splits the traffic for as long as it is set to. So a page of the new version can link a URL
+ * that the earlier version answers with its own drawing, and a longer cache would keep that drawing
+ * under the new URL. A minute still spares a render for each request to an old URL.
+ */
+export const ONE_MINUTE = "public, max-age=60";
 
 /**
  * Serves a GET from the colo's edge cache, or answers it and stores a successful answer there. The

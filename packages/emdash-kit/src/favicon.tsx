@@ -10,6 +10,7 @@ import {
 	IMMUTABLE,
 	MediaStorage,
 	ONE_DAY,
+	ONE_MINUTE,
 	causeMessage,
 	edgeCached,
 	notFound,
@@ -154,9 +155,11 @@ export function favicon(options: FaviconOptions = {}): Favicon {
 			const request = yield* HttpServerRequest.HttpServerRequest;
 			const requested = new URL(request.url, "http://site").searchParams.get("v");
 			const { image, version } = yield* draw(spec);
+			const cacheControl =
+				requested === null ? ONE_DAY : requested === version ? IMMUTABLE : ONE_MINUTE;
 			return HttpServerResponse.uint8Array(image, {
 				contentType: spec.format === "ico" ? "image/x-icon" : "image/png",
-				headers: { "cache-control": requested === version ? IMMUTABLE : ONE_DAY },
+				headers: { "cache-control": cacheControl },
 			});
 		}).pipe(
 			Effect.catchTags({

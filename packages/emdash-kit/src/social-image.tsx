@@ -15,6 +15,7 @@ import {
 	MediaStorage,
 	type MediaUnavailable,
 	ONE_DAY,
+	ONE_MINUTE,
 	causeMessage,
 	edgeCached,
 	notFound,
@@ -384,14 +385,16 @@ export function socialImage<P extends SocialImageParams<P>>(
 			if (!(yield* (yield* Signer).verify(payload(v, canonical(params)), s))) {
 				return yield* new InvalidUrl();
 			}
-			// A URL of an earlier deploy is drawn by this one: its params are ones this site signed.
+			// A URL of another version is drawn by this one: its params are ones this site signed.
 			const png = yield* draw(card, params as P);
 			if (Option.isNone(png)) return notFound();
+			const version = yield* (yield* DeployVersion).id.pipe(Effect.orElseSucceed(() => undefined));
 			// A day: what the card reads besides its params (the site name, a logo) shows in new shares
-			// within it. A deploy gives every image a new URL at once.
+			// within it. A deploy gives every image a new URL at once; under a URL
+			// of another version this one's drawing stays for a minute only.
 			return HttpServerResponse.uint8Array(png.value, {
 				contentType: "image/png",
-				headers: { "cache-control": ONE_DAY },
+				headers: { "cache-control": v === version ? ONE_DAY : ONE_MINUTE },
 			});
 		}).pipe(
 			Effect.catchTags({

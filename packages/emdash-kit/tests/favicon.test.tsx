@@ -63,13 +63,17 @@ describe("versions", () => {
 		);
 	});
 
-	it("cache the current icon for a year and one of a media ID alone for a day", async () => {
+	it("cache the current icon for a year, one of another version for a minute and one without for a day", async () => {
 		const icons = favicon({ appleTouchBackground: "#2e6848" });
 		const [, apple] = await icons.links();
 		const current = await get(apple!.href, icons);
 		expect(current.status).toBe(200);
 		expect(current.headers.get("cache-control")).toContain("immutable");
-		const earlier = await get("/icons/apple-touch-icon.png?v=media-1", icons);
-		expect(earlier.headers.get("cache-control")).toBe("public, max-age=86400");
+		// The new URL, answered by the version of the site before the change.
+		const other = await get(apple!.href, favicon());
+		expect(other.status).toBe(200);
+		expect(other.headers.get("cache-control")).toBe("public, max-age=60");
+		const unversioned = await get("/icons/apple-touch-icon.png", icons);
+		expect(unversioned.headers.get("cache-control")).toBe("public, max-age=86400");
 	});
 });

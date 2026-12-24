@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import type { MediaValue } from "emdash";
 import { render } from "takumi-js";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type CardContext, socialImage } from "../src/social-image.js";
 
@@ -174,17 +174,30 @@ describe("route", () => {
 		expect(reads).toEqual([]);
 	});
 
-	it("draws a URL of an earlier deploy with the current one", async () => {
+	it("draws a URL of another version, cached for a minute in the browser and at the edge", async () => {
 		const old = await signed({ title: "Kontakt" });
+		const put = vi.spyOn(caches.default, "put");
 		const metadata = env.CF_VERSION_METADATA;
 		env.CF_VERSION_METADATA = { id: "version-2" };
 		try {
 			const next = socialImage<CardParams>({ css: "" });
 			const current = await signed({ title: "Kontakt" }, next);
 			expect(new URL(current, "https://site.test").searchParams.get("v")).toBe("version-2");
-			const response = await get(old, next.route(card));
-			expect(response.status).toBe(200);
+			const answers = [
+				// An old URL asked for after a deploy.
+				await get(old, next.route(card)),
+				// A new URL that the earlier version still answers during a deploy.
+				await get(current),
+				await get(current, next.route(card)),
+			];
+			expect(answers.map((response) => response.status)).toEqual([200, 200, 200]);
+			const expected = ["public, max-age=60", "public, max-age=60", "public, max-age=86400"];
+			expect(answers.map((response) => response.headers.get("cache-control"))).toEqual(expected);
+			expect(put.mock.calls.map(([, stored]) => stored.headers.get("cache-control"))).toEqual(
+				expected,
+			);
 		} finally {
+			put.mockRestore();
 			env.CF_VERSION_METADATA = metadata;
 		}
 	});
