@@ -198,7 +198,7 @@ The event params travel as top-level event data too, like the browser container'
 
 The Worker sends no `session_id`: it would need to know the GA4 property to pick its `_ga_<id>` cookie. The consented cookies go along instead, the same allowlist the proxy forwards, and the server container reads the session from them (for example a Cookie Value variable for `_ga_<id>` and a transformation that sets `ga_session_id` on the event). The plain e-mail and phone never leave the Worker. A phone without a country code (`+` or `00`) is left out, because no vendor could match it: normalize it in the site first.
 
-Consent goes as `x-ga-gcs` (`G1` + ad + analytics, the same signal gtag sends), in the body as event data and in the request header, so both kinds of server tags read it the way they read a browser hit. Confirm one hit in the sGTM Preview after you change it.
+Consent goes as `x-ga-gcs` (`G1` + ad + analytics, the same signal gtag sends), in the body as event data and in the request header, so both kinds of server tags read it the way they read a browser hit. After you change it, check what the server container sends on in each consent state; with Google's image run locally and its outgoing requests held back, nothing is counted.
 
 Without Effect, `createServerEvents(options)` returns `{ send(request, event, consent) }`; it is the sender alone, so it needs `upstream` again. Without an upstream it logs why once and drops events. With Effect, use the `ServerEvents` service; `./server` exports it with `RequestContext`, `gcsOf` and the typed errors:
 
@@ -239,7 +239,7 @@ export default {
 
 **`gtm.js` must load on every page, consent or not.** That is the default for a reason: those hits are how the server learns the visitor's consent (see [Cookie cleanup](#cookie-cleanup)). A site that switched to `loadMode: "after-consent"` would stop sending hits before a choice, and the server would have nothing to clean up with.
 
-The client entrypoint stays this and nothing else: no per-site cookie deletion, no custom revocation code.
+The client entrypoint holds this and, on a site that records its visitors' choices, `callbacks: recordChoices(…)` from [`@numoteq/emdash-kit`](../emdash-kit#visitor-choices). No per-site cookie deletion, no custom revocation code.
 
 The browser deletions come from the same lists the server expires:
 
