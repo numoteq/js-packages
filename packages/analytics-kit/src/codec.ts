@@ -1,8 +1,8 @@
 /**
  * The request token: `base64url(salt + XOR(path, salt repeated))` over the path after the encoded
- * prefix, prefix of the upstream included. The random 4-byte salt makes every token different, so
- * no part of the URL survives as a pattern for filter lists. Obfuscation, not security: the shim
- * carries everything needed to decode it.
+ * prefix, prefix of the upstream included. The 4-byte salt, random for a hit and derived from the
+ * URL for a script, leaves no part of the URL as a pattern for filter lists. Obfuscation, not
+ * security: the shim carries everything needed to decode it.
  */
 
 function mask(text: string, salt: string): string {

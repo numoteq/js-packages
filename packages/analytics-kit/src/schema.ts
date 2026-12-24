@@ -46,6 +46,25 @@ export const GtmId = Schema.String.check(
 	Schema.isPattern(/^GTM-[A-Z0-9]+$/, { expected: "a GTM-… id" }),
 );
 
+/** Names shared by every GA4 or Ads tag under a domain, `_ga` first, can never be one site's own. */
+const OwnCookie = Schema.String.check(
+	Schema.isPattern(/^(_ga_[A-Z0-9]+|FPID|FPLC)$/, {
+		expected: "_ga_<GA4 id>, FPID or FPLC; other names are shared with the parent domain",
+	}),
+);
+
+/** Where the cookies of a site on a shared domain live. */
+export const CookieScopeOption = Schema.Struct({
+	domain: Schema.optional(
+		Schema.String.check(
+			Schema.isPattern(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/, {
+				expected: "a domain without a scheme or a leading dot, such as pine.plzen.eu",
+			}),
+		),
+	),
+	ownOnParent: Schema.optional(Schema.Array(OwnCookie)),
+});
+
 /**
  * Validates one optional part. A missing or invalid input is a failure describing what is off, so
  * a broken part turns only itself off and the caller can say why in one line.

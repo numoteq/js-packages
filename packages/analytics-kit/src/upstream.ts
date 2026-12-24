@@ -23,7 +23,7 @@ export function callUpstream(
 	init: RequestInit,
 ): Promise<Response> {
 	if (!path.startsWith("/") || path.startsWith("//")) {
-		throw new Error(`refusing a non-canonical upstream path: ${path}`);
+		throw new Error("refusing a non-canonical upstream path");
 	}
 	return target instanceof URL
 		? fetch(new URL(path, target), init)
@@ -43,7 +43,7 @@ export function callGateway(
 	init: RequestInit,
 ): Promise<Response> {
 	if (!path.startsWith("/") || path.startsWith("//")) {
-		throw new Error(`refusing a non-canonical gateway path: ${path}`);
+		throw new Error("refusing a non-canonical gateway path");
 	}
 	if (target === undefined) {
 		return fetch(`https://${host}${path}`, init);

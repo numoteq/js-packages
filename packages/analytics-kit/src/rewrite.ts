@@ -106,8 +106,8 @@ export const ANALYTICS_COOKIE = /^(_ga$|_ga_|_gid$|FPID$|FPLC$|FPGSID$)/;
 
 /**
  * The same allowlist as name patterns (`*` is a prefix), for the consent manager's own cleanup in
- * the browser. It only reaches cookies JavaScript can see: `FPID`, `FPLC` and `FPGSID` are set
- * `HttpOnly`, so they are covered by the server-side expiry in `cookies.ts` alone.
+ * the browser. The cookies sGTM sets (`FPID`, `FPLC`, `FPGSID`) are left to the server-side expiry
+ * in `cookies.ts`, because JavaScript cannot delete `FPID`, which is `HttpOnly`.
  */
 export const MEASUREMENT_COOKIE_PATTERNS = ["_ga", "_ga_*", "_gid"] as const;
 export const MARKETING_COOKIE_PATTERNS = ["_gcl_*", "_fbp", "_fbc", "_gtmeec"] as const;
@@ -174,10 +174,36 @@ export function geoOf(request: Request): Geo {
 	};
 }
 
+/** The country and region the gateway writes into the scripts and reads the visitor's consent by. */
+function setRegion(headers: Headers, geo: Geo): void {
+	if (geo.country) headers.set("x-forwarded-country", geo.country);
+	if (geo.region) headers.set("x-forwarded-region", geo.region);
+}
+
+/** All a script answer can depend on. The page URL in `referer` is the visitor's too. */
+const SCRIPT_HEADERS = ["accept", "accept-language", "user-agent"];
+
 /**
- * Headers of a request forwarded to the Google tag gateway: the sGTM headers without Cloudflare's
- * own and without the site's `host`, which the gateway answers with 404, plus the visitor's location the gateway documents (`X-Forwarded-Country`, `-Region`,
- * `-Geolocation`), so Google resolves the visitor and not the Worker.
+ * Headers of a request for a script: Google learns the country and region it needs for the consent
+ * defaults, but no address, cookie, city or page. An allowlist, because a proxy in front of the site
+ * may repeat the address under any name (`x-real-ip`, `true-client-ip`, …). Without the validators
+ * of the browser's copy, an unchanged script of Google can never answer `304` for our old shim.
+ */
+export function scriptHeaders(request: Request): Headers {
+	const headers = new Headers();
+	for (const name of SCRIPT_HEADERS) {
+		const value = request.headers.get(name);
+		if (value !== null) headers.set(name, value);
+	}
+	setRegion(headers, geoOf(request));
+	return headers;
+}
+
+/**
+ * Headers of a hit forwarded to the Google tag gateway: the sGTM headers without Cloudflare's
+ * own and without the site's `host`, which the gateway answers with 404, plus the visitor's location
+ * the gateway documents (`X-Forwarded-Country`, `-Region`, `-Geolocation`), so Google resolves the
+ * visitor and not the Worker.
  */
 export function gatewayHeaders(request: Request, clientIp: string | undefined): Headers {
 	const headers = new Headers();
@@ -185,8 +211,7 @@ export function gatewayHeaders(request: Request, clientIp: string | undefined): 
 		if (name !== "host" && !name.startsWith("cf-")) headers.set(name, value);
 	}
 	const geo = geoOf(request);
-	if (geo.country) headers.set("x-forwarded-country", geo.country);
-	if (geo.region) headers.set("x-forwarded-region", geo.region);
+	setRegion(headers, geo);
 	if (geo.latitude && geo.longitude) {
 		headers.set(
 			"x-forwarded-geolocation",

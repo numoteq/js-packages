@@ -55,7 +55,7 @@ describe("@numoteq/analytics-kit/astro", () => {
 		expect(source).toContain('env["SGTM_UPSTREAM"]');
 		expect(source).toContain('env["ANALYTICS_GOOGLE_UPSTREAM"] || undefined');
 		expect(source).toContain("createAnalytics(");
-		expect(source).toContain("client.handle(context.request)");
+		expect(source).toContain("client.handle(context.request, context.locals.cfContext)");
 		expect(source).toContain("client.send(");
 		expect(source).toContain("context.locals.cfContext?.waitUntil(sent)");
 		expect(source).toContain("context.locals.analytics");

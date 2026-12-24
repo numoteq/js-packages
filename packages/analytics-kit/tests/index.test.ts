@@ -136,6 +136,208 @@ describe("createProxyHandler", () => {
 	});
 });
 
+describe("what reaches Google", () => {
+	let sentToGoogle: Request[] = [];
+	const google = {
+		fetch: async (request: Request) => {
+			sentToGoogle.push(request);
+			return script();
+		},
+	};
+	beforeEach(() => {
+		sentToGoogle = [];
+	});
+
+	const visitor = {
+		"cf-connecting-ip": "203.0.113.9",
+		"cf-ipcountry": "CZ",
+		"x-real-ip": "203.0.113.9",
+		cookie: "_ga=1; _gcl_au=2; _fbp=3",
+		referer: `${origin}/dekujeme?email=jan@example.com`,
+		"user-agent": "Mozilla/5.0",
+	};
+
+	it("stops a hit without ad consent, in the query or in the body, and expires its cookies", async () => {
+		const handler = createProxyHandler({ gtmId: GTM_ID, sgtm, google });
+		const post = (body: string) => ({ method: "POST", body, headers: visitor });
+
+		const denied = [
+			new Request(encoded("/_gtg/gs/ccm/collect?tid=AW-1&gcs=G100"), { headers: visitor }),
+			new Request(encoded("/_gtg/gs/pagead/conversion/1/?gcs=G101"), { headers: visitor }),
+			new Request(encoded("/_gtg/gs/ccm/collect?tid=AW-1"), post("en=page_view&gcs=G100")),
+		];
+		const responses = await Promise.all(denied.map((request) => handler(request)));
+		for (const response of responses as Response[]) {
+			expect(response.status).toBe(204);
+			expect(response.headers.getSetCookie().join()).toContain("_gcl_au=;");
+		}
+		expect(sentToGoogle).toEqual([]);
+
+		await handler(new Request(encoded("/_gtg/as/p/c/1/?gcs=G111"), { headers: visitor }));
+		expect(sentToGoogle[0]!.headers.get("cookie")).toBe("_ga=1; _gcl_au=2; _fbp=3");
+		expect(sentToGoogle[0]!.headers.get("x-forwarded-for")).toBe("203.0.113.9");
+	});
+
+	it("still sends sGTM every hit whole, whatever its consent", async () => {
+		const hits: Request[] = [];
+		const handler = createProxyHandler({
+			gtmId: GTM_ID,
+			sgtm: {
+				fetch: async (request) => {
+					hits.push(request);
+					return new Response(null, { status: 204 });
+				},
+			},
+			google,
+		});
+
+		await handler(new Request(encoded("/_sgtm/g/collect?v=2&gcs=G100"), { headers: visitor }));
+
+		expect(new URL(hits[0]!.url).search).toBe("?v=2&gcs=G100");
+		expect(hits[0]!.headers.get("cookie")).toBe("_ga=1; _gcl_au=2; _fbp=3");
+		expect(hits[0]!.headers.get("x-forwarded-for")).toBe("203.0.113.9");
+	});
+
+	it("tells nothing about the visitor in a request for a script", async () => {
+		const handler = createProxyHandler({ gtmId: GTM_ID, sgtm, google });
+
+		await handler(new Request(loader, { headers: visitor }));
+		await handler(new Request(encoded("/_gtg/gtag/js?id=G-X"), { headers: visitor }));
+
+		expect(sentToGoogle).toHaveLength(2);
+		for (const request of sentToGoogle) {
+			expect(Object.fromEntries(request.headers)).toEqual({
+				"user-agent": "Mozilla/5.0",
+				"x-forwarded-country": "CZ",
+			});
+		}
+	});
+});
+
+describe("loader cache", () => {
+	it("gives the browser 5 minutes on a cache hit too, not the zone's Browser Cache TTL", async () => {
+		const entries = new Map<string, Response>();
+		vi.stubGlobal("caches", {
+			default: {
+				put: async (key: string, response: Response) => void entries.set(key, response),
+				match: async (key: string) => {
+					const hit = entries.get(key)?.clone();
+					hit?.headers.set("cache-control", "public, max-age=14400");
+					return hit;
+				},
+			},
+		});
+		const handler = createProxyHandler({ gtmId: GTM_ID, sgtm });
+
+		const answers = [await handler(new Request(loader)), await handler(new Request(loader))];
+
+		expect(gatewayCalls).toHaveLength(1);
+		expect(answers.map((answer) => answer!.headers.get("cache-control"))).toEqual([
+			"public, max-age=300",
+			"public, max-age=300",
+		]);
+		expect(await answers[1]!.text()).toContain("var a=1;");
+	});
+});
+
+describe("a visitor who leaves", () => {
+	it("still has the hit delivered, in waitUntil", async () => {
+		let delivered = 0;
+		const controller = new AbortController();
+		const handler = createProxyHandler({
+			gtmId: GTM_ID,
+			sgtm: {
+				fetch: async (request) => {
+					controller.abort();
+					await new Promise((resolve) => setTimeout(resolve, 5));
+					if (!request.signal.aborted) delivered += 1;
+					return new Response(null, { status: 204 });
+				},
+			},
+		});
+		const background: Promise<unknown>[] = [];
+		const context = { waitUntil: (promise: Promise<unknown>) => void background.push(promise) };
+		const hit = () => new Request(encoded("/_sgtm/g/collect?v=2"), { signal: controller.signal });
+
+		await handler(hit(), context);
+		await handler(hit(), context);
+
+		expect(delivered).toBe(2);
+		expect(background).toHaveLength(2);
+	});
+});
+
+describe("upstream failures", () => {
+	it("logs one structured line per path and status, without visitor data", async () => {
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		const handler = createProxyHandler({
+			gtmId: GTM_ID,
+			sgtm: {
+				fetch: async (request) => {
+					if (request.url.includes("en=boom")) throw new Error(`cannot reach ${request.url}`);
+					return new Response(null, { status: 500 });
+				},
+			},
+			google: { fetch: async () => new Response(null, { status: 404 }) },
+		});
+		const hit = (event: string) =>
+			handler(
+				new Request(encoded(`/_sgtm/g/collect?v=2&cid=123.456&en=${event}`), {
+					headers: { "cf-connecting-ip": "203.0.113.9" },
+				}),
+			);
+
+		await Promise.all(Array.from({ length: 5 }, () => hit("page_view")));
+		await hit("boom");
+		await handler(new Request(loader));
+
+		const lines = log.mock.calls.map(([line]) => JSON.parse(String(line)));
+		log.mockRestore();
+		expect(
+			lines.map(({ message, annotations }) => [message, annotations.path, annotations.status]),
+		).toEqual([
+			["analytics upstream failed", "sgtm", 500],
+			["analytics upstream failed", "sgtm", "unreachable"],
+			["analytics upstream failed", "loader", 404],
+		]);
+		for (const { annotations } of lines) expect(annotations.durationMs).toBeTypeOf("number");
+		expect(JSON.stringify(lines)).not.toMatch(/123\.456|203\.0\.113\.9|en=/);
+	});
+});
+
+const pineHit = () =>
+	new Request(
+		`https://pine.plzen.eu${encodedPrefix("pine.plzen.eu")}${encodeToken("/_sgtm/g/collect?gcs=G100", new Uint8Array(4))}`,
+		{ headers: { cookie: "_ga=1; _ga_6VJM9RBR3J=2" } },
+	);
+const expiredOnParent = (response: Response | null) =>
+	response!.headers.getSetCookie().filter((cookie) => cookie.endsWith("Domain=plzen.eu"));
+
+describe("cookieScope", () => {
+	it("expires only the site's own names on the parent domain", async () => {
+		const handler = createProxyHandler({
+			gtmId: GTM_ID,
+			sgtm,
+			cookieScope: { domain: "pine.plzen.eu", ownOnParent: ["_ga_6VJM9RBR3J"] },
+		});
+		const [cookie, ...others] = expiredOnParent(await handler(pineHit()));
+		expect(cookie).toContain("_ga_6VJM9RBR3J=;");
+		expect(others).toEqual([]);
+	});
+
+	it("refuses a shared name, says so, and leaves the parent domain alone", async () => {
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		const handler = createProxyHandler({
+			gtmId: GTM_ID,
+			sgtm,
+			cookieScope: { domain: "pine.plzen.eu", ownOnParent: ["_ga"] },
+		});
+		expect(expiredOnParent(await handler(pineHit()))).toEqual([]);
+		expect(String(log.mock.calls[0]![0])).toContain("cookieScope is invalid");
+		log.mockRestore();
+	});
+});
+
 describe("createAnalytics", () => {
 	it("serves the proxy and sends server events from the same client", async () => {
 		const calls: string[] = [];

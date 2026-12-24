@@ -102,6 +102,23 @@ describe("expiredCookieHeaders", () => {
 		]);
 	});
 
+	it("touches nothing of a neighbour on a shared parent domain", () => {
+		const scope = { domain: "pine.plzen.eu", ownOnParent: ["_ga_6VJM9RBR3J"] };
+		const cookies = "_ga=1; _ga_6VJM9RBR3J=2; _ga_VD99177QXY=3; FPID=4";
+
+		expect(expiredCookieHeaders(cookies, {}, "pine.plzen.eu", scope)).toEqual([
+			expiry("_ga"),
+			expiry("_ga", "pine.plzen.eu"),
+			expiry("_ga_6VJM9RBR3J"),
+			expiry("_ga_6VJM9RBR3J", "pine.plzen.eu"),
+			expiry("_ga_6VJM9RBR3J", "plzen.eu"),
+			expiry("_ga_VD99177QXY"),
+			expiry("_ga_VD99177QXY", "pine.plzen.eu"),
+			expiry("FPID"),
+			expiry("FPID", "pine.plzen.eu"),
+		]);
+	});
+
 	it("has nothing to do without a cookie header", () => {
 		expect(expiredCookieHeaders(undefined, {}, HOST)).toEqual([]);
 		expect(expiredCookieHeaders("", {}, HOST)).toEqual([]);

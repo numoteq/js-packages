@@ -41,6 +41,9 @@ importers:
       effect:
         specifier: 4.2.1
         version: 4.2.1
+      isbot:
+        specifier: 5.2.2
+        version: 5.2.2
       tsdown:
         specifier: 0.23.10
         version: 0.23.10(typescript@6.0.3)(unrun@0.2.39)

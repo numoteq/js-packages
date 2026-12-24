@@ -121,6 +121,28 @@ describe("shim", () => {
 		expect(sent[0]).not.toBe(sent[1]);
 	});
 
+	it("gives a script the same token on every page, so the browser can cache it", () => {
+		const script = "/_gtg/gtag/js?id=G-WSNXXNBYV7";
+		const pages = [install(), install()];
+		for (const { create } of pages) {
+			create("HTMLScriptElement").src = script;
+			create("HTMLScriptElement").src = `${script}&l=x`;
+		}
+		const [first, second] = pages.map(({ sent }) => sent);
+
+		expect(first).toEqual(second);
+		expect(first![0]).not.toBe(first![1]);
+		expect(first!.map(decoded)).toEqual([script, `${script}&l=x`]);
+	});
+
+	it("loads Tag Assistant's scripts from Google, where they live", () => {
+		const { sent, create } = install();
+		create("HTMLScriptElement").src = `${origin}/_gtg/debug/bootstrap?id=GTM-1&src=GTM&cond=2`;
+		expect(sent).toEqual([
+			"https://www.googletagmanager.com/debug/bootstrap?id=GTM-1&src=GTM&cond=2",
+		]);
+	});
+
 	it("leaves other origins, other paths, the loader and encoded URLs alone", () => {
 		const { sent, create } = install();
 		const untouched = [

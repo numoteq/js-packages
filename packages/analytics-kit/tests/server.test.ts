@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "@effect/vitest";
 import { Duration, Effect, Fiber, Result } from "effect";
 import { TestClock } from "effect/testing";
+import { isbot } from "isbot";
 
 import { clientIdOf, fromRequest, RequestContext } from "../src/server/context.js";
 import type { Consent } from "../src/server/context.js";
@@ -190,14 +191,35 @@ describe("send", () => {
 			expect(body["_fbc"]).toBeUndefined();
 			expect(body.user_data).toEqual({
 				sha256_email_address: sha256("test@example.com"),
-				sha256_phone_number: sha256("420777123456"),
+				sha256_phone_number: sha256("+420777123456"),
 			});
+			// Meta hashes the same number without the plus sign.
+			expect(body.meta_ph).toBe(sha256("420777123456"));
 			// Measurement Protocol only fields must be gone.
 			expect(body.consent).toBeUndefined();
 			expect(body.events).toBeUndefined();
 			expect(body.timestamp_micros).toBeUndefined();
 			expect(call!.body).not.toContain("test@example.com");
 			expect(call!.body).not.toContain("777 123 456");
+		}),
+	);
+
+	it.effect("hashes a phone only in the international format", () =>
+		Effect.gen(function* () {
+			const fake = upstream(() => new Response(null, { status: 204 }));
+			const phones = ["+420 777 123 456", "00420777123456", "777 123 456", "+", ""];
+
+			for (const phone of phones) yield* run(fake, { name: "generate_lead", user: { phone } });
+
+			const bodies = fake.calls.map((call) => JSON.parse(call.body));
+			for (const body of bodies.slice(0, 2)) {
+				expect(body.user_data).toEqual({ sha256_phone_number: sha256("+420777123456") });
+				expect(body.meta_ph).toBe(sha256("420777123456"));
+			}
+			for (const body of bodies.slice(2)) {
+				expect(body.user_data).toBeUndefined();
+				expect(body.meta_ph).toBeUndefined();
+			}
 		}),
 	);
 
@@ -214,6 +236,26 @@ describe("send", () => {
 			expect(body.session_id).toBeUndefined();
 			expect(body["x-ga-gcs"]).toBe("G100");
 			expect(fake.calls[0]!.path).toBe("/data");
+		}),
+	);
+
+	it.effect("names itself in a User-Agent Umami keeps when no browser caused the event", () =>
+		Effect.gen(function* () {
+			const fake = upstream(() => new Response(null, { status: 204 }));
+			const agents = [undefined, "", "node", "undici", "Bun/1.3.0", "Cloudflare-Workers"];
+
+			for (const agent of agents) {
+				const headers: Record<string, string> = agent === undefined ? {} : { "user-agent": agent };
+				yield* run(fake, LEAD, fromRequest(apiRequest(headers)));
+			}
+
+			for (const call of fake.calls) {
+				const agent = call.headers.get("user-agent")!;
+				expect(agent).toContain("numoteq-analytics-kit");
+				expect(isbot(agent)).toBe(false);
+				expect(JSON.parse(call.body).user_agent).toBe(agent);
+			}
+			expect(fake.calls).toHaveLength(agents.length);
 		}),
 	);
 
@@ -254,7 +296,7 @@ describe("send", () => {
 		}),
 	);
 
-	it.effect("sends no identifiers and no hashes without their consent", () =>
+	it.effect("sends the whole event with the denied consent, but no cookie identifier", () =>
 		Effect.gen(function* () {
 			const fake = upstream(() => new Response(null, { status: 204 }));
 			const context = RequestContext.fromRequest(
@@ -269,10 +311,22 @@ describe("send", () => {
 				{},
 			);
 
-			yield* run(fake, LEAD, context);
+			yield* run(
+				fake,
+				{ ...LEAD, params: { ...LEAD.params, submission_id: "01KD8Z3V7Q0M5T9XW2B4C6D8EF" } },
+				context,
+			);
 
 			const body = JSON.parse(fake.calls[0]!.body);
-			expect(body.user_data).toBeUndefined();
+			// sGTM decides by `x-ga-gcs` who gets these.
+			expect(body.submission_id).toBe("01KD8Z3V7Q0M5T9XW2B4C6D8EF");
+			expect(body.form_id).toBe("contact");
+			expect(body.user_data).toEqual({
+				sha256_email_address: sha256("test@example.com"),
+				sha256_phone_number: sha256("+420777123456"),
+			});
+			expect(body.meta_ph).toBe(sha256("420777123456"));
+			expect(fake.calls[0]!.body).not.toContain("test@example.com");
 			expect(body.client_id).toMatch(/^[0-9a-f-]{36}$/);
 			expect(body["_fbp"]).toBeUndefined();
 			expect(body["_fbc"]).toBeUndefined();
@@ -306,7 +360,7 @@ describe("send", () => {
 				"_ga=GA1.1.123.456; _ga_WSNXXNBYV7=GS1.1.1730000000.3.1.1730000300.0.0.0",
 			);
 			expect(body["_fbp"]).toBeUndefined();
-			expect(body.user_data).toBeUndefined();
+			expect(body.user_data.sha256_email_address).toBe(sha256("test@example.com"));
 			expect(body["x-ga-gcs"]).toBe("G101");
 		}),
 	);
@@ -350,6 +404,7 @@ describe("send", () => {
 						session_id: "999",
 						client_id: "forged",
 						user_data: { email_address: "jan@example.com" },
+						meta_ph: "420777123456",
 						_fbp: "fb.1.1.1",
 						_fbc: "fb.1.1.2",
 						ip_override: "198.51.100.7",
@@ -365,10 +420,11 @@ describe("send", () => {
 			expect(body.session_id).toBeUndefined();
 			expect(body.client_id).toMatch(/^[0-9a-f-]{36}$/);
 			expect(body.user_data).toBeUndefined();
+			expect(body.meta_ph).toBeUndefined();
 			expect(body["_fbp"]).toBeUndefined();
 			expect(body["_fbc"]).toBeUndefined();
 			expect(body.ip_override).toBeUndefined();
-			expect(body.user_agent).toBeUndefined();
+			expect(body.user_agent).not.toBe("forged-agent");
 			expect(body["x-ga-gcs"]).toBe("G100");
 		}),
 	);
@@ -465,14 +521,25 @@ describe("createServerEvents", () => {
 		}),
 	);
 
-	it.effect("swallows a rejected event", () =>
+	it.effect("logs every rejected event in one line, without what sGTM said about it", () =>
 		Effect.gen(function* () {
-			const fake = upstream(() => new Response("nope", { status: 500 }));
+			const log = vi.spyOn(console, "log").mockImplementation(() => {});
+			const fake = upstream(() => new Response("cannot send jan@example.com", { status: 500 }));
 			const client = createServerEvents({ upstream: fake.binding });
 
-			yield* Effect.promise(() => client.send(new Request("https://site.example/"), LEAD));
+			for (let index = 0; index < 2; index += 1) {
+				yield* Effect.promise(() => client.send(new Request("https://site.example/"), LEAD));
+			}
 
-			expect(fake.calls).toHaveLength(1);
+			expect(fake.calls).toHaveLength(2);
+			expect(log).toHaveBeenCalledTimes(2);
+			const line = String(log.mock.calls[0]![0]);
+			expect(JSON.parse(line)).toMatchObject({
+				message: "analytics server event dropped",
+				annotations: { path: "event", event: LEAD.name, status: 500 },
+			});
+			expect(line).not.toContain("jan@example.com");
+			log.mockRestore();
 		}),
 	);
 });

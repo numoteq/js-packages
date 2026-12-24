@@ -4,6 +4,7 @@ import { TestClock } from "effect/testing";
 
 import { encodeToken } from "../src/codec.js";
 import { type AnalyticsOptions, ProxyConfig, resolveOptions } from "../src/config.js";
+import { FailureLog } from "../src/failures.js";
 import { Gateway, handle, ResponseCache, routeOf, Sgtm } from "../src/handler.js";
 import { encodedPrefix, loaderPath } from "../src/paths.js";
 
@@ -88,6 +89,7 @@ const runWith = (request: Request, setup: Setup) => {
 				Sgtm.layer(resolved.sgtm),
 				gatewayLayer(setup.gateway ?? setup.sgtm),
 				cache.layer,
+				FailureLog.layer,
 			),
 		),
 	);
@@ -154,16 +156,13 @@ describe("handle", () => {
 				expect(fake.calls.map((call) => [call.host, call.path])).toEqual([
 					["gtm-ntq37t97.fps.goog", `/_gtg/gtm.js?id=${GTM_ID}`],
 				]);
-				expect(headers.get("x-forwarded-for")).toBe("203.0.113.9");
-				expect(headers.get("x-forwarded-country")).toBe("CZ");
-				expect(headers.get("cf-ipcountry")).toBeNull();
-				expect(headers.get("host")).toBeNull();
+				expect(Object.fromEntries(headers)).toEqual({ "x-forwarded-country": "CZ" });
 				expect(body.startsWith("(function (window) {")).toBe(true);
 				expect(body).toContain(JSON.stringify(encodedPath));
 				expect(body).toContain(`var PREFIXES = ["/_sgtm/","/_gtg/"]`);
 				expect(body).toContain('var h="https://site.example/_gtg/gtag/js"');
 				expect(body).toContain('"21":"site.example/_gtg"');
-				expect(body).not.toContain("googletagmanager.com");
+				expect(body.slice(body.indexOf("var h="))).not.toContain("googletagmanager.com");
 				expect(response.headers.get("content-type")).toBe("application/javascript; charset=utf-8");
 				expect(response.headers.get("cache-control")).toBe("public, max-age=300");
 			}),
@@ -483,7 +482,7 @@ describe("handle", () => {
 			Effect.gen(function* () {
 				const sgtm = upstream(() => new Response(null, { status: 204 }));
 				const gateway = upstream(() => new Response(null, { status: 200 }));
-				const request = new Request(encoded("/_gtg/gs/ccm/collect?en=page_view&tid=AW-1"), {
+				const request = new Request(encoded("/_gtg/as/p/c/1?en=purchase&gcs=G111"), {
 					headers: {
 						"cf-connecting-ip": "203.0.113.9",
 						"cf-ipcountry": "CZ",
@@ -499,7 +498,7 @@ describe("handle", () => {
 				const headers = new Headers(call!.request.headers);
 				expect([call!.host, call!.path]).toEqual([
 					"gtm-ntq37t97.fps.goog",
-					"/_gtg/gs/ccm/collect?en=page_view&tid=AW-1",
+					"/_gtg/as/p/c/1?en=purchase&gcs=G111",
 				]);
 				expect(headers.get("cookie")).toBe("_gcl_aw=1");
 				expect(headers.get("x-forwarded-for")).toBe("203.0.113.9");
@@ -691,6 +690,7 @@ describe("handle", () => {
 							Sgtm.layer(resolved.sgtm),
 							Gateway.layer(resolved.google, resolved.googleInvalid),
 							memoryCache().layer,
+							FailureLog.layer,
 						),
 					),
 				);

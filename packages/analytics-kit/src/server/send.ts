@@ -10,6 +10,7 @@ import {
 	Schema,
 } from "effect";
 
+import { describeCause } from "../failures.js";
 import { consentedCookies } from "../rewrite.js";
 import { decodePart, optionalPart, Upstream } from "../schema.js";
 import { callUpstream, toTarget, type UpstreamInput, type UpstreamTarget } from "../upstream.js";
@@ -30,9 +31,9 @@ export interface ServerEvent {
 	readonly name: string;
 	readonly params?: Readonly<Record<string, unknown>> | undefined;
 	/**
-	 * Plain values, hashed here before they leave the Worker. Sent only with marketing consent:
-	 * the helper never sends an e-mail or a phone number as it got it, nor keeps a hashed profile
-	 * of a visitor who did not allow it.
+	 * Plain values, hashed here before they leave the Worker. The hashes are sent whatever the
+	 * consent: sGTM reads it from `x-ga-gcs` and decides which tool gets them. The phone needs the
+	 * international format (`+420…`); another one is left out, because no vendor could match it.
 	 */
 	readonly user?: { readonly email?: string; readonly phone?: string } | undefined;
 	/** Defaults to the page the visitor came from (`Referer`). */
@@ -80,34 +81,63 @@ async function hash(value: string): Promise<string> {
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** E-mail lowercased, phone reduced to digits, both SHA-256 in lowercase hex, as all vendors want. */
-async function userDataOf(user: ServerEvent["user"]): Promise<Record<string, string> | undefined> {
-	if (user === undefined) return undefined;
-	const data: Record<string, string> = {};
+/** `+420 777 123 456` or `00420…` → `+420777123456`; undefined without a country code. */
+function e164Of(phone: string | undefined): string | undefined {
+	const compact = phone?.replace(/[^\d+]/g, "").replace(/^00/, "+");
+	return compact !== undefined && /^\+[1-9]\d{6,14}$/.test(compact) ? compact : undefined;
+}
+
+/**
+ * The hashed contact as event data, SHA-256 in lowercase hex. Google and Seznam hash a phone in
+ * E.164 with the `+`, Meta the digits alone, so it goes in both forms: `user_data` holds the
+ * first, `meta_ph` the second, which the Meta tag of our server container reads.
+ */
+async function hashedUserOf(user: NonNullable<ServerEvent["user"]>) {
 	const email = user.email?.trim().toLowerCase();
-	if (email) data["sha256_email_address"] = await hash(email);
-	const phone = user.phone?.replace(/\D/g, "");
-	if (phone) data["sha256_phone_number"] = await hash(phone);
-	return Object.keys(data).length === 0 ? undefined : data;
+	const phone = e164Of(user.phone);
+	const userData = {
+		...(email ? { sha256_email_address: await hash(email) } : {}),
+		...(phone ? { sha256_phone_number: await hash(phone) } : {}),
+	};
+	return {
+		...(Object.keys(userData).length === 0 ? {} : { user_data: userData }),
+		...(phone ? { meta_ph: await hash(phone.slice(1)) } : {}),
+	};
 }
 
 /** The promise of hashes, which needs Web Crypto; a platform without it is a typed failure. */
 const hashUser = (user: ServerEvent["user"]) =>
 	user === undefined
-		? Effect.succeed<Record<string, string> | undefined>(undefined)
+		? Effect.succeed({})
 		: Effect.tryPromise({
-				try: () => userDataOf(user),
+				try: () => hashedUserOf(user),
 				catch: (cause) => new ServerEventUnavailable({ reason: "hashing failed", cause }),
 			});
 
 /**
- * Event params a hit may not carry itself: the identifiers and the consent signal below decide
- * what a visitor allows, so a param must not smuggle one past the consent checks.
+ * The User-Agent of an event nobody's browser caused. Without one, `fetch` sends the runtime's own,
+ * such as `node`, which Umami drops as a bot (`isbot`), and the event with it. This one passes and
+ * is recognisable in the reports.
+ */
+const FALLBACK_USER_AGENT = "Mozilla/5.0 (compatible; numoteq-analytics-kit)";
+
+/** What a runtime calls itself: the request came from a server, a webhook for example. */
+const RUNTIME_USER_AGENT = /^(node|undici|bun|deno|cloudflare-workers)(\/|$)/i;
+
+function userAgentOf({ userAgent }: RequestContext): string {
+	const visitor = userAgent?.trim();
+	return !visitor || RUNTIME_USER_AGENT.test(visitor) ? FALLBACK_USER_AGENT : visitor;
+}
+
+/**
+ * Event params a hit may not carry itself: the sender alone writes the identifiers, the hashes and
+ * the consent signal, so a param can neither forge consent nor send a plain e-mail.
  */
 const RESERVED_PARAMS = [
 	"session_id",
 	"client_id",
 	"user_data",
+	"meta_ph",
 	"_fbp",
 	"_fbc",
 	"ip_override",
@@ -117,10 +147,10 @@ const RESERVED_PARAMS = [
 
 /**
  * The body, in the flat common event data the Data Client maps into the event model. Every
- * top-level key becomes event data: `page_location` describes the visit; `client_id`,
- * `_fbp`/`_fbc` and `user_data` are the visitor's identifiers. They travel only with the consent
- * they belong to: analytics storage for the GA cookies, marketing for the Meta ones and for the
- * hashes, because a hashed e-mail is still personal data.
+ * top-level key becomes event data. The event goes out whole whatever the consent, params and
+ * hashed contact included, with the consent in `x-ga-gcs`: sGTM is the one place that decides
+ * which tool gets what. Only what is read from the visitor's cookies (`client_id`, `_fbp`, `_fbc`)
+ * follows the consent of the cookie here.
  */
 const payloadOf = (context: RequestContext, event: ServerEvent) =>
 	Effect.gen(function* () {
@@ -131,7 +161,7 @@ const payloadOf = (context: RequestContext, event: ServerEvent) =>
 		for (const key of RESERVED_PARAMS) delete params[key];
 
 		const pageLocation = event.pageLocation ?? context.pageLocation;
-		const userData = marketing ? yield* hashUser(event.user) : undefined;
+		const hashedUser = yield* hashUser(event.user);
 
 		return {
 			// The cookies of analytics storage: a stale `_ga` after a withdrawal is not consent.
@@ -142,9 +172,9 @@ const payloadOf = (context: RequestContext, event: ServerEvent) =>
 			...params,
 			...(marketing && context.fbp !== undefined ? { _fbp: context.fbp } : {}),
 			...(marketing && context.fbc !== undefined ? { _fbc: context.fbc } : {}),
-			...(userData === undefined ? {} : { user_data: userData }),
+			...hashedUser,
 			...(context.ip === undefined ? {} : { ip_override: context.ip }),
-			...(context.userAgent === undefined ? {} : { user_agent: context.userAgent }),
+			user_agent: userAgentOf(context),
 		};
 	});
 
@@ -156,9 +186,9 @@ function headersOf(context: RequestContext): Record<string, string> {
 	const headers: Record<string, string> = {
 		"content-type": "application/json",
 		"x-ga-gcs": gcsOf(context.consent),
+		"user-agent": userAgentOf(context),
 	};
 	if (context.ip !== undefined) headers["x-forwarded-for"] = context.ip;
-	if (context.userAgent !== undefined) headers["user-agent"] = context.userAgent;
 	const cookie = consentedCookies(context.cookie, {
 		analytics: context.consent.measurement === true,
 		ads: context.consent.marketing === true,
@@ -239,6 +269,16 @@ export function resolveServerEventsOptions(
 	});
 }
 
+/** A failure as log fields, named like those of a failed browser hit. */
+function outcomeOf(error: ServerEventRejected | ServerEventUnavailable) {
+	if (error instanceof ServerEventRejected) return { status: error.status };
+	const { reason, cause } = error;
+	return {
+		status: reason === "timeout" ? "timeout" : "unreachable",
+		reason: cause === undefined ? reason : `${reason}: ${describeCause(cause)}`,
+	};
+}
+
 /** The promise face of the sender: reads the request, sends, never throws. */
 export interface ServerEventsClient {
 	send(request: Request, event: ServerEvent, consent?: Consent): Promise<void>;
@@ -246,7 +286,8 @@ export interface ServerEventsClient {
 
 /**
  * `ServerEvents.send` for code outside Effect: reads the request, sends, logs a failure and
- * resolves. Shared by `createServerEvents` and the combined client.
+ * resolves. Every lost event gets its line, unlike a browser hit: it is a lead. What sGTM said is
+ * left out, because it may repeat the event. Shared by `createServerEvents` and the combined client.
  */
 export const promiseSender =
 	(runtime: ManagedRuntime.ManagedRuntime<ServerEvents, never>): ServerEventsClient["send"] =>
@@ -255,6 +296,20 @@ export const promiseSender =
 			ServerEvents.use((events) =>
 				events.send(RequestContext.fromRequest(request, consent), event),
 			).pipe(
+				Effect.result,
+				Effect.timed,
+				Effect.flatMap(([duration, result]) =>
+					Result.isSuccess(result)
+						? Effect.void
+						: Effect.logWarning("analytics server event dropped").pipe(
+								Effect.annotateLogs({
+									path: "event",
+									event: event.name,
+									durationMs: Math.round(Duration.toMillis(duration)),
+									...outcomeOf(result.failure),
+								}),
+							),
+				),
 				Effect.catchCause((cause) =>
 					Effect.logWarning(`analytics server event dropped: ${Cause.pretty(cause)}`),
 				),

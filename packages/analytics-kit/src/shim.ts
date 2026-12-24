@@ -6,6 +6,13 @@ import { GATEWAY_PREFIX, SGTM_PREFIX } from "./paths.js";
  * `src` of script and image elements. The service worker iframe under a prefix is never loaded, in
  * this window or any same-origin frame, so gtag sends from the page without a failed request.
  *
+ * A hit gets a random token, a script one derived from its URL: a script URL that changes on every
+ * page would never be found in the browser's cache.
+ *
+ * Tag Assistant's `/debug/` scripts go to Google directly, as they do without a proxy: the gateway
+ * does not serve them, and only a direct request carries Google's own cookies. The container asks
+ * for them only in a debugged page, never in a visitor's.
+ *
  * The token encoding is a copy of `encodeToken` in `codec.ts`; the tests round-trip both.
  * `window` is the only free identifier, so tests can run the shim against a fake window.
  */
@@ -16,6 +23,8 @@ export function shimSource(encodedPrefix: string): string {
 
 	var PREFIXES = ${JSON.stringify([`${SGTM_PREFIX}/`, `${GATEWAY_PREFIX}/`])};
 	var ENCODED = ${JSON.stringify(encodedPrefix)};
+	var DEBUG = ${JSON.stringify(`${GATEWAY_PREFIX}/debug/`)};
+	var DEBUG_HOST = "https://www.googletagmanager.com/debug/";
 
 	function ours(value) {
 		try {
@@ -31,11 +40,25 @@ export function shimSource(encodedPrefix: string): string {
 		}
 	}
 
-	function rewrite(value) {
+	function randomSalt() {
+		return String.fromCharCode.apply(null, window.crypto.getRandomValues(new Uint8Array(4)));
+	}
+
+	// FNV-1a, 32 bits.
+	function saltOf(plain) {
+		var hash = 0x811c9dc5;
+		for (var index = 0; index < plain.length; index += 1) {
+			hash = Math.imul(hash ^ plain.charCodeAt(index), 0x01000193);
+		}
+		return String.fromCharCode(hash >>> 24, (hash >>> 16) & 255, (hash >>> 8) & 255, hash & 255);
+	}
+
+	function rewrite(value, isScript) {
 		var url = ours(value);
 		if (!url) return value;
-		var salt = String.fromCharCode.apply(null, window.crypto.getRandomValues(new Uint8Array(4)));
 		var plain = url.pathname + url.search;
+		if (plain.indexOf(DEBUG) === 0) return DEBUG_HOST + plain.slice(DEBUG.length);
+		var salt = isScript ? saltOf(plain) : randomSalt();
 		var token = salt;
 		for (var index = 0; index < plain.length; index += 1) {
 			token += String.fromCharCode(plain.charCodeAt(index) ^ salt.charCodeAt(index % 4));
@@ -73,9 +96,9 @@ export function shimSource(encodedPrefix: string): string {
 		});
 	}
 
-	function setEncoded(nativeSet, element, value) {
+	function setEncoded(nativeSet, element, value, isScript) {
 		try {
-			nativeSet.call(element, rewrite(value));
+			nativeSet.call(element, rewrite(value, isScript));
 		} catch (error) {
 			// A Trusted Types policy rejects the plain string; fall back to the original value.
 			nativeSet.call(element, value);
@@ -114,7 +137,9 @@ export function shimSource(encodedPrefix: string): string {
 		});
 	}
 
-	hookSrc(window.HTMLScriptElement, setEncoded);
+	hookSrc(window.HTMLScriptElement, function (nativeSet, element, value) {
+		setEncoded(nativeSet, element, value, true);
+	});
 	hookSrc(window.HTMLImageElement, setEncoded);
 	hookFrames(window);`;
 }

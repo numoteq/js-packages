@@ -1,8 +1,9 @@
-import { Context, Duration, Effect, Layer, Option, Schedule, Schema } from "effect";
+import { Context, Duration, Effect, Layer, Option, Result, Schedule, Schema } from "effect";
 
 import { decodeToken } from "./codec.js";
 import { ProxyConfig } from "./config.js";
-import { consentOfHit, expireUnconsentedCookies } from "./cookies.js";
+import { consentOfHit, expireUnconsentedCookies, gcsOfHit } from "./cookies.js";
+import { describeCause, FailureLog, type UpstreamPath } from "./failures.js";
 import {
 	encodedPrefix,
 	GATEWAY_PREFIX,
@@ -20,6 +21,7 @@ import {
 	geoOf,
 	relayResponse,
 	rewriteGtmHosts,
+	scriptHeaders,
 	upstreamHeaders,
 } from "./rewrite.js";
 import { renderShim } from "./shim.js";
@@ -29,15 +31,26 @@ const encoder = new TextEncoder();
 
 const LOADER_TIMEOUT = Duration.seconds(10);
 const REQUEST_TIMEOUT = Duration.seconds(5);
-const CACHE_TTL_SECONDS = 300;
+/**
+ * How long the assembled loader is reused, in the Cache API and in the browser alike: a published
+ * container reaches everyone within 5 minutes, and the pages of one visit do not load it again.
+ */
+const LOADER_CACHE_CONTROL = "public, max-age=300";
 
 /** sGTM did not answer in time or could not be reached. */
 export class UpstreamUnavailable extends Schema.TaggedError<UpstreamUnavailable>()(
 	"UpstreamUnavailable",
-	{ reason: Schema.String, cause: Schema.optional(Schema.Defect()) },
+	{
+		reason: Schema.String,
+		status: Schema.optional(Schema.Number),
+		cause: Schema.optional(Schema.Defect()),
+	},
 ) {}
 
-/** Not a request the shim could have sent: a bad token, a path it never encodes, or a navigation. */
+/**
+ * Not a request the shim could have sent: a bad token, a path it never encodes, a navigation, or a
+ * body the browser did not finish.
+ */
 export class InvalidToken extends Schema.TaggedError<InvalidToken>()("InvalidToken", {}) {}
 
 /** sGTM, reached through a binding or a base URL. */
@@ -189,22 +202,51 @@ const rewriteScript = (
 			return rebuildResponse(response, concatBytes([encoder.encode(options.shim), body]), {
 				"content-type": "application/javascript; charset=utf-8",
 				// A server-side preview must not be cached by anything, the Cache API nor an edge.
-				"cache-control":
-					options.cache === false ? "no-store" : `public, max-age=${CACHE_TTL_SECONDS}`,
+				"cache-control": options.cache === false ? "no-store" : LOADER_CACHE_CONTROL,
 				...(options.cache === false ? { vary: "x-gtm-server-preview" } : {}),
 			});
 		}),
 	);
 
 /**
+ * The answer of an upstream, or `502` when none came, with a logged line for every failure. The
+ * duration covers everything the visitor waited for, retries included.
+ */
+const observed = <R>(path: UpstreamPath, work: Effect.Effect<Response, UpstreamUnavailable, R>) =>
+	Effect.gen(function* () {
+		const failures = yield* FailureLog;
+		const [duration, result] = yield* Effect.timed(Effect.result(work));
+		if (Result.isSuccess(result)) {
+			const { status } = result.success;
+			if (status >= 400) yield* failures.report({ path, status, duration });
+			return result.success;
+		}
+		const { reason, status, cause } = result.failure;
+		yield* failures.report({
+			path,
+			status: status ?? (reason === "timeout" ? "timeout" : "unreachable"),
+			duration,
+			reason: cause === undefined ? reason : `${reason}: ${describeCause(cause)}`,
+		});
+		return empty(502);
+	});
+
+/**
+ * A cached loader for the browser. Cloudflare raises the `max-age` of what the Cache API returns to
+ * the zone's Browser Cache TTL, 4 hours by default, so ours is set again.
+ */
+function fromCache(cached: Response): Response {
+	const headers = new Headers(cached.headers);
+	headers.set("cache-control", LOADER_CACHE_CONTROL);
+	return new Response(cached.body, { status: cached.status, headers });
+}
+
+/**
  * gtm.js from the gateway, with the shim in front. Retried, because loading it twice is harmless;
  * cached per country and region, which the gateway writes into the container, unless the request
  * is a server-side preview or the gateway sets cookies on it.
  */
-const serveLoader = Effect.fn("analytics.loader")(function* (
-	request: Request,
-	clientIp: string | undefined,
-) {
+const serveLoader = Effect.fn("analytics.loader")(function* (request: Request) {
 	const { gtmId } = yield* ProxyConfig;
 	const cache = yield* ResponseCache;
 	const gateway = yield* Gateway;
@@ -225,20 +267,20 @@ const serveLoader = Effect.fn("analytics.loader")(function* (
 		const cached = yield* cache.get(key);
 		if (Option.isSome(cached)) {
 			yield* Effect.annotateCurrentSpan("analytics.cache", "hit");
-			return cached.value;
+			return fromCache(cached.value);
 		}
 	}
 
-	const loader = yield* Effect.gen(function* () {
+	const assemble = Effect.gen(function* () {
 		const answer = yield* gateway
 			.fetch(gatewayHost(gtmId), `${GATEWAY_PREFIX}/gtm.js?id=${encodeURIComponent(gtmId)}`, {
-				headers: gatewayHeaders(request, clientIp),
+				headers: scriptHeaders(request),
 				redirect: "manual",
 			})
 			.pipe(
 				Effect.filterOrFail(
 					(response) => response.status < 500,
-					(response) => new UpstreamUnavailable({ reason: `HTTP ${response.status}` }),
+					({ status }) => new UpstreamUnavailable({ reason: `HTTP ${status}`, status }),
 				),
 			);
 		if (!answer.ok || !isJavaScript(answer)) return relayResponse(answer);
@@ -251,6 +293,7 @@ const serveLoader = Effect.fn("analytics.loader")(function* (
 		timeout(LOADER_TIMEOUT),
 		Effect.retry({ times: 2, schedule: Schedule.exponential("200 millis") }),
 	);
+	const loader = yield* observed("loader", assemble);
 
 	if (cacheable && loader.ok && isJavaScript(loader) && !loader.headers.has("set-cookie")) {
 		yield* Effect.annotateCurrentSpan("analytics.cache", "miss");
@@ -259,7 +302,12 @@ const serveLoader = Effect.fn("analytics.loader")(function* (
 	return loader;
 });
 
-/** A decoded browser request, forwarded once: retrying a hit could count it twice. */
+/**
+ * A decoded browser request, forwarded once: retrying a hit could count it twice. sGTM gets every
+ * hit whole and decides by the consent in it. The gateway is Google itself, with nobody of ours
+ * behind it to decide, so a hit that denies `ad_storage` stops here, and a request without consent
+ * in it (a script) says nothing about the visitor.
+ */
 const forwardEncoded = Effect.fn("analytics.forward")(function* (
 	request: Request,
 	clientIp: string | undefined,
@@ -273,7 +321,7 @@ const forwardEncoded = Effect.fn("analytics.forward")(function* (
 	const gatewayPath = sgtmPath === null ? gatewayPathOf(target) : null;
 	if (sgtmPath === null && gatewayPath === null) return yield* new InvalidToken();
 
-	const { gtmId } = yield* ProxyConfig;
+	const { gtmId, cookieScope } = yield* ProxyConfig;
 	const gateway = yield* Gateway;
 	const upstream = Option.getOrUndefined((yield* Sgtm).client);
 	if (upstream === undefined || (gatewayPath !== null && gtmId === undefined)) return empty(404);
@@ -282,13 +330,16 @@ const forwardEncoded = Effect.fn("analytics.forward")(function* (
 	const body = hasBody
 		? yield* Effect.tryPromise({
 				try: () => request.arrayBuffer().then((buffer) => new Uint8Array(buffer)),
-				catch: (cause) => new UpstreamUnavailable({ reason: "body read failed", cause }),
+				catch: () => new InvalidToken(),
 			})
 		: undefined;
 	// The hit carries the visitor's consent in `gcs`, the same value sGTM reads.
 	const consent = consentOfHit(target, body);
+	const cleaned = (response: Response) =>
+		expireUnconsentedCookies(response, request, consent, cookieScope);
+	if (gatewayPath !== null && consent.marketing === false) return cleaned(empty(204));
 
-	return yield* Effect.gen(function* () {
+	const forward = Effect.gen(function* () {
 		const init = { method: request.method, body: body ?? null, redirect: "manual" as const };
 		const answer =
 			sgtmPath !== null
@@ -298,15 +349,17 @@ const forwardEncoded = Effect.fn("analytics.forward")(function* (
 					})
 				: yield* gateway.fetch(gatewayHost(gtmId!), gatewayPath!, {
 						...init,
-						headers: gatewayHeaders(request, clientIp),
+						headers:
+							gcsOfHit(target, body) === null
+								? scriptHeaders(request)
+								: gatewayHeaders(request, clientIp),
 					});
 		// Scripts the container loads itself, such as gtag.js, need their hosts rewritten too.
-		const response =
-			answer.ok && isJavaScript(answer)
-				? yield* rewriteScript(request, answer)
-				: relayResponse(answer);
-		return expireUnconsentedCookies(response, request, consent);
+		return answer.ok && isJavaScript(answer)
+			? yield* rewriteScript(request, answer)
+			: relayResponse(answer);
 	}).pipe(timeout(REQUEST_TIMEOUT));
+	return cleaned(yield* observed(sgtmPath !== null ? "sgtm" : "gateway", forward));
 });
 
 /**
@@ -320,27 +373,17 @@ export const handle = (request: Request) => {
 
 	const routed: Effect.Effect<
 		Response,
-		UpstreamUnavailable | InvalidToken,
-		ProxyConfig | Sgtm | Gateway | ResponseCache
+		InvalidToken,
+		ProxyConfig | Sgtm | Gateway | ResponseCache | FailureLog
 	> =
 		route === "loader"
-			? serveLoader(request, clientIp)
+			? serveLoader(request)
 			: route === "encoded"
 				? forwardEncoded(request, clientIp)
 				: Effect.succeed(empty(404));
 
 	return routed.pipe(
-		Effect.catchTags({
-			InvalidToken: () => Effect.succeed(empty(400)),
-			UpstreamUnavailable: (error) =>
-				Effect.logWarning(`analytics upstream unavailable: ${error.reason}`).pipe(
-					Effect.annotateLogs({
-						route,
-						cause: error.cause === undefined ? undefined : String(error.cause),
-					}),
-					Effect.as(empty(502)),
-				),
-		}),
+		Effect.catchTag("InvalidToken", () => Effect.succeed(empty(400))),
 		Effect.map(Option.some),
 		Effect.withSpan("analytics.request", { attributes: { "analytics.route": route } }),
 	);

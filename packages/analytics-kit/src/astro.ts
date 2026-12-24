@@ -25,7 +25,10 @@ export interface ServerEventUser {
 }
 
 export interface ServerEventOptions {
-	/** E-mail and phone, hashed here and sent only with marketing consent. */
+	/**
+	 * E-mail and phone (international format), hashed here and always sent; sGTM passes them on only
+	 * to the tools the visitor's consent allows.
+	 */
 	readonly user?: ServerEventUser;
 	/** Defaults to the page the visitor came from (`Referer`). */
 	readonly pageLocation?: string;
@@ -82,7 +85,7 @@ function getClient() {
 
 export async function onRequest(context, next) {
 	const client = getClient();
-	const handled = await client.handle(context.request);
+	const handled = await client.handle(context.request, context.locals.cfContext);
 	// The proxy answer carries the cookie cleanup of the hit it forwards.
 	if (handled) return handled;
 

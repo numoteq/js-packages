@@ -1,7 +1,7 @@
 /**
  * Cookie cleanup: server-side expiry of analytics and marketing cookies the visitor has not
- * consented to. It is the only way to remove `HttpOnly` cookies such as `FPID` and `FPLC`, which
- * the sGTM GA4 client sets and JavaScript never sees.
+ * consented to. It is the only way to remove an `HttpOnly` cookie such as `FPID`, which the sGTM GA4
+ * client sets and JavaScript never sees.
  *
  * The consent comes from the hit itself, the `gcs` parameter Google Consent Mode puts on every
  * hit: the same value sGTM reads. A request that carries none deletes nothing, and the visitor's
@@ -10,6 +10,20 @@
 
 import { ANALYTICS_COOKIE, COOKIE_ALLOW } from "./rewrite.js";
 import type { Consent } from "./server/context.js";
+
+/**
+ * Where the cookies of a site on a shared domain live. `pine.plzen.eu` shares `plzen.eu` with other
+ * sites of the city, so expiring a name there could delete a cookie of theirs.
+ */
+export interface CookieScope {
+	/** The domain the site's tags set their cookies on, e.g. `pine.plzen.eu`. */
+	readonly domain?: string | undefined;
+	/**
+	 * Exact names on the parent domain that only this site can have set, such as `_ga_<its GA4 id>`.
+	 * `_ga` never belongs here: every GA4 property under the parent shares it.
+	 */
+	readonly ownOnParent?: readonly string[] | undefined;
+}
 
 /** What expires a cookie: the two storage categories the forwarded cookies belong to. */
 export type CookieConsent = Pick<Consent, "measurement" | "marketing">;
@@ -40,20 +54,20 @@ function cookieValues(header: string | null | undefined): Map<string, string> {
 	return jar;
 }
 
+/** The `gcs` of a hit, from the query or, on a POST hit, from its form body; `null` without one. */
+export function gcsOfHit(target: string, body?: Uint8Array): string | null {
+	const fromQuery = new URL(target, "https://sgtm.invalid").searchParams.get("gcs");
+	if (fromQuery !== null || body === undefined) return fromQuery;
+	return new URLSearchParams(new TextDecoder().decode(body)).get("gcs");
+}
+
 /**
- * The consent a hit carries, from the `gcs` query parameter or, on a POST hit, from its form body.
- * Only an explicit `0` counts as denied; a missing, `-` or unreadable value grants the category,
- * so a hit we cannot read deletes nothing.
+ * The consent a hit carries in its `gcs`. Only an explicit `0` counts as denied; a missing, `-` or
+ * unreadable value grants the category, so a hit we cannot read deletes nothing.
  */
 export function consentOfHit(target: string, body?: Uint8Array): CookieConsent {
 	const granted: CookieConsent = { measurement: true, marketing: true };
-	const url = new URL(target, "https://sgtm.invalid");
-	const fromQuery = url.searchParams.get("gcs");
-	const fromBody =
-		fromQuery === null && body !== undefined
-			? new URLSearchParams(new TextDecoder().decode(body)).get("gcs")
-			: null;
-	const gcs = fromQuery ?? fromBody;
+	const gcs = gcsOfHit(target, body);
 	if (gcs === null) return granted;
 
 	const match = GCS.exec(gcs);
@@ -121,12 +135,15 @@ function expiry(name: string, domain?: string): string {
  * `Set-Cookie` values that expire every analytics and marketing cookie of the request whose
  * consent is not granted, each once host-only and once on the registrable domain: sGTM sets
  * `FPID` on the eTLD+1 and GA sets `_ga` there too, so a host-only deletion alone would leave the
- * cookie alive on the parent. Nothing outside the proxy's allowlist is touched; `c15t*` never is.
+ * cookie alive on the parent. A site on a shared domain passes `scope`: its own domain replaces the
+ * registrable one, where only the names it owns are expired. Nothing outside the proxy's allowlist
+ * is touched; `c15t*` never is.
  */
 export function expiredCookieHeaders(
 	cookieHeader: string | null | undefined,
 	consent: CookieConsent,
 	host: string,
+	scope?: CookieScope,
 ): string[] {
 	if (!cookieHeader) return [];
 	const granted = {
@@ -134,13 +151,17 @@ export function expiredCookieHeaders(
 		marketing: consent.marketing === true,
 	};
 	if (granted.measurement && granted.marketing) return [];
-	const domain = registrableDomain(host);
+	const parent = registrableDomain(host);
+	const domain = scope === undefined ? parent : scope.domain;
 	const headers: string[] = [];
 	for (const name of cookieValues(cookieHeader).keys()) {
 		const storage = storageOf(name);
 		if (storage === undefined || granted[storage]) continue;
 		headers.push(expiry(name));
 		if (domain !== undefined) headers.push(expiry(name, domain));
+		if (parent !== undefined && scope?.ownOnParent?.includes(name)) {
+			headers.push(expiry(name, parent));
+		}
 	}
 	return headers;
 }
@@ -153,11 +174,13 @@ export function expireUnconsentedCookies(
 	response: Response,
 	request: Request,
 	consent: CookieConsent,
+	scope?: CookieScope,
 ): Response {
 	const expired = expiredCookieHeaders(
 		request.headers.get("cookie"),
 		consent,
 		new URL(request.url).host,
+		scope,
 	);
 	if (expired.length === 0) return response;
 	const headers = new Headers(response.headers);
