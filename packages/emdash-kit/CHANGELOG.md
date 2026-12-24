@@ -1,5 +1,11 @@
 # @numoteq/emdash-kit
 
+## 0.7.0
+
+### Minor Changes
+
+- b9188e5: `pageCheck()` and `pageCheckRenderer()` from `@numoteq/emdash-kit/page-check` give agents two MCP tools: `rich_text` lists what a collection's rich text can hold, with the JSON to write, and `draft` shows what the page of a draft would show and which stored elements put nothing on it.
+
 ## 0.6.1
 
 ### Patch Changes
