@@ -72,6 +72,7 @@ interface Setup {
 	/** Defaults to the sGTM fake, so one fake records the calls of both upstreams. */
 	readonly gateway?: Fake;
 	readonly cache?: ReturnType<typeof memoryCache>;
+	readonly cookieScope?: AnalyticsOptions["cookieScope"];
 }
 
 /** Runs `handle` with the same services `createProxyHandler` assembles on a Worker. */
@@ -79,6 +80,7 @@ const runWith = (request: Request, setup: Setup) => {
 	const options: AnalyticsOptions = {
 		gtmId: setup.gtmId,
 		sgtm: setup.sgtm?.binding,
+		cookieScope: setup.cookieScope,
 	};
 	const resolved = resolveOptions(options);
 	const cache = setup.cache ?? memoryCache();
@@ -633,6 +635,20 @@ describe("handle", () => {
 				});
 
 				expect(setCookies(yield* run(request, fake))).toEqual(["FPGSID=kept"]);
+			}),
+		);
+
+		it.effect("keeps sGTM's cookies off a domain the site shares", () =>
+			Effect.gen(function* () {
+				const headers = { "set-cookie": "FPLC=1; Domain=site.example; Path=/" };
+				const fake = upstream(() => new Response(null, { status: 204, headers }));
+				const host = "a.site.example";
+				const target = encodeToken("/_sgtm/g/collect?v=2&gcs=G111", new Uint8Array(4));
+				const request = new Request(`https://${host}${encodedPrefix(host)}${target}`);
+
+				expect(
+					setCookies(yield* runWith(request, { sgtm: fake, cookieScope: { domain: host } })),
+				).toEqual(["FPLC=1; Domain=a.site.example; Path=/"]);
 			}),
 		);
 

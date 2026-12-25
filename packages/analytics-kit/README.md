@@ -284,7 +284,7 @@ A site on a subdomain of a domain it shares with others (`pine.plzen.eu`) would 
 cookieScope: { domain: "pine.plzen.eu", ownOnParent: ["_ga_6VJM9RBR3J"] },
 ```
 
-`domain` replaces the registrable domain; the site's tags must set their cookies there too (`cookie_domain` in the Google tag and in the GA4 client of sGTM). `ownOnParent` lists the exact names to expire on the parent domain as well, for cookies the site left there before. Only `_ga_<GA4 id>`, `FPID` and `FPLC` are accepted, never `_ga`, which every GA4 property under the parent shares. List `FPID` or `FPLC` only when no other site under the parent uses server-side GTM.
+`domain` replaces the registrable domain; the site's tags must set their cookies there too (`cookie_domain` in the Google tag and in the GA4 client of sGTM). A cookie sGTM still sets on the parent domain moves to `domain` in the proxy: its GA4 client puts `FPLC` there whatever the setting says. `ownOnParent` lists the exact names to expire on the parent domain as well, for cookies the site left there before. Only `_ga_<GA4 id>`, `FPID` and `FPLC` are accepted, never `_ga`, which every GA4 property under the parent shares. List `FPID` or `FPLC` only when no other site under the parent uses server-side GTM.
 
 Sites must **not** implement their own cookie deletion, in JavaScript or in another middleware. This is the one shared mechanism; per-site deletions drift and cannot reach `HttpOnly` cookies. The browser half is `clearOnRevocation` built from the same lists, so imports `@numoteq/analytics-kit/c15t` and nothing else.
 

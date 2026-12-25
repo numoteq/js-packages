@@ -167,6 +167,35 @@ export function expiredCookieHeaders(
 }
 
 /**
+ * The response with the cookies meant for the parent domain set on the site's own one. sGTM's GA4
+ * client puts `FPLC` on the registrable domain of the page whatever its settings say, so on a
+ * shared domain the other sites would get it and withdrawing the consent would not remove it.
+ */
+export function keepCookiesInScope(
+	response: Response,
+	request: Request,
+	scope?: CookieScope,
+): Response {
+	const parent = registrableDomain(new URL(request.url).host);
+	const cookies = response.headers.getSetCookie();
+	if (scope?.domain === undefined || parent === undefined || cookies.length === 0) return response;
+	const onParent = new RegExp(
+		`(;\\s*domain=)\\.?${parent.replaceAll(".", "\\.")}(?=\\s*(;|$))`,
+		"iu",
+	);
+	const headers = new Headers(response.headers);
+	headers.delete("set-cookie");
+	for (const cookie of cookies) {
+		headers.append("set-cookie", cookie.replace(onParent, `$1${scope.domain}`));
+	}
+	return new Response(response.body, {
+		status: response.status,
+		statusText: response.statusText,
+		headers,
+	});
+}
+
+/**
  * The response with the expired cookies appended, every existing `Set-Cookie` kept. The body is
  * left alone, and a response with nothing to expire is returned as it is.
  */

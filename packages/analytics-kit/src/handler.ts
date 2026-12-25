@@ -2,7 +2,7 @@ import { Context, Duration, Effect, Layer, Option, Result, Schedule, Schema } fr
 
 import { decodeToken } from "./codec.js";
 import { ProxyConfig } from "./config.js";
-import { consentOfHit, expireUnconsentedCookies, gcsOfHit } from "./cookies.js";
+import { consentOfHit, expireUnconsentedCookies, gcsOfHit, keepCookiesInScope } from "./cookies.js";
 import { describeCause, FailureLog, type UpstreamPath } from "./failures.js";
 import {
 	encodedPrefix,
@@ -338,7 +338,12 @@ const forwardEncoded = Effect.fn("analytics.forward")(function* (
 	// The hit carries the visitor's consent in `gcs`, the same value sGTM reads.
 	const consent = consentOfHit(target, body);
 	const cleaned = (response: Response) =>
-		expireUnconsentedCookies(response, request, consent, cookieScope);
+		expireUnconsentedCookies(
+			keepCookiesInScope(response, request, cookieScope),
+			request,
+			consent,
+			cookieScope,
+		);
 	if (gatewayPath !== null && consent.marketing === false) return cleaned(empty(204));
 
 	const forward = Effect.gen(function* () {

@@ -4,6 +4,7 @@ import {
 	consentOfHit,
 	expireUnconsentedCookies,
 	expiredCookieHeaders,
+	keepCookiesInScope,
 	registrableDomain,
 	storageOf,
 } from "../src/cookies.js";
@@ -122,6 +123,43 @@ describe("expiredCookieHeaders", () => {
 	it("has nothing to do without a cookie header", () => {
 		expect(expiredCookieHeaders(undefined, {}, HOST)).toEqual([]);
 		expect(expiredCookieHeaders("", {}, HOST)).toEqual([]);
+	});
+});
+
+/** An sGTM answer that sets these cookies. */
+function answer(...cookies: string[]) {
+	const headers = new Headers();
+	for (const cookie of cookies) headers.append("set-cookie", cookie);
+	return new Response("ok", { headers });
+}
+
+describe("keepCookiesInScope", () => {
+	const request = new Request("https://pine.plzen.eu/x");
+
+	it("moves a cookie from the shared parent to the site's own domain", () => {
+		const response = answer(
+			"FPLC=a%3D=; Max-Age=72000; Domain=plzen.eu; Path=/; Secure",
+			"FPID=b; domain=.plzen.eu",
+			"_ga=c; Domain=pine.plzen.eu; Path=/",
+			"X=domain; Path=/; Domain=other.plzen.eu",
+			"Y=host-only; Path=/",
+		);
+		const kept = keepCookiesInScope(response, request, { domain: "pine.plzen.eu" });
+
+		expect(kept.headers.getSetCookie()).toEqual([
+			"FPLC=a%3D=; Max-Age=72000; Domain=pine.plzen.eu; Path=/; Secure",
+			"FPID=b; domain=pine.plzen.eu",
+			"_ga=c; Domain=pine.plzen.eu; Path=/",
+			"X=domain; Path=/; Domain=other.plzen.eu",
+			"Y=host-only; Path=/",
+		]);
+	});
+
+	it("leaves the answer of a site with a domain of its own alone", () => {
+		const response = answer("FPLC=a; Domain=plzen.eu");
+
+		expect(keepCookiesInScope(response, request)).toBe(response);
+		expect(keepCookiesInScope(response, request, {})).toBe(response);
 	});
 });
 
