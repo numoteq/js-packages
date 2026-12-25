@@ -44,6 +44,12 @@ const file = {
 	media: `price.pdf (${FILE})`,
 	file: { filename: "price.pdf", url: url(`${FILE}.pdf`), size: 10 },
 };
+const audio = {
+	_type: "audio",
+	_key: "a",
+	media: `talk.mp3 (${FILE})`,
+	file: { filename: "talk.mp3", url: url(`${FILE}.mp3`), size: 10 },
+};
 
 const frame = (attributes: string, key: string): Data => ({
 	_type: "htmlBlock",
@@ -61,6 +67,7 @@ const RENDERERS: Record<string, (value: Data) => string> = {
 		const { url: href, filename } = value.file as Data;
 		return `<a href="${href}" download>${filename}</a>`;
 	},
+	audio: (value) => `<audio controls><source src="${(value.file as Data).url}"></audio>`,
 	break: () => "<hr>",
 	// EmDash's cleaning of the markup can take a frame's address away.
 	htmlBlock: (value) => `<div>\n${value.html}\n</div>`,
@@ -143,7 +150,12 @@ const visit = async (request: Request, locals: Data = {}, next = async () => ans
 
 const plugin = createPlugin();
 const plugins = {
-	"file-block": { portableTextBlocks: [{ type: "file", label: "File" }] },
+	"file-block": {
+		portableTextBlocks: [
+			{ type: "file", label: "File" },
+			{ type: "audio", label: "Audio" },
+		],
+	},
 	maps: {
 		portableTextBlocks: [
 			{
@@ -253,7 +265,7 @@ beforeEach(async () => {
 	await db
 		.insertInto("media")
 		.values(
-			["mp4", "pdf"].map((extension) => ({
+			["mp4", "pdf", "mp3"].map((extension) => ({
 				id: `${FILE}-${extension}`,
 				filename: `file.${extension}`,
 				mime_type: "application/octet-stream",
@@ -269,14 +281,14 @@ describe("draft", () => {
 		const id = await post("hello", { body: [text("Published")] });
 		await draft(id, {
 			title: "Draft title",
-			body: [text("Section", { style: "h2" }), text("Drafted"), video, youtube, file],
+			body: [text("Section", { style: "h2" }), text("Drafted"), video, youtube, file, audio],
 		});
 
 		const report = await call("draft", { collection: "posts", id: "hello" });
 		expect(report).toMatchObject({
 			page: "/posts/hello",
 			showing: "draft",
-			result: "All 5 stored elements show on the page.",
+			result: "All 6 stored elements show on the page.",
 			does_not_show: [],
 			not_sure: [],
 			missing_files: [],
@@ -287,6 +299,7 @@ describe("draft", () => {
 				{ type: "video", src: url(`${FILE}.mp4`) },
 				{ type: "embed", src: youtube.src },
 				{ type: "file", text: "price.pdf", href: url(`${FILE}.pdf`) },
+				{ type: "audio", src: url(`${FILE}.mp3`) },
 			],
 		});
 		const visitor = await (await visit(new Request(`${ORIGIN}/posts/hello`))).text();
@@ -547,6 +560,10 @@ describe("rich-text", () => {
 		expect(element("file")).toMatchObject({
 			fields: places,
 			example: { _type: "file", media: "<filename> (<id>)" },
+		});
+		expect(element("audio")).toMatchObject({
+			fields: places,
+			example: { _type: "audio", media: "<filename> (<id>)" },
 		});
 		expect(element("iframe").fields).toEqual(places);
 		expect(element("break").fields).toEqual(places);

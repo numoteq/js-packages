@@ -2,9 +2,9 @@ import type { PluginDescriptor } from "emdash";
 
 import pkg from "../../package.json" with { type: "json" };
 
-/** What a `file` block of rich text stores. */
-export interface FileBlock {
-	_type: "file";
+/** What a block of rich text with a file of the Media Library stores. */
+interface MediaBlock<Type extends string> {
+	_type: Type;
 	_key: string;
 	/** The option picked in the editor: the file's name and media ID. */
 	media?: string;
@@ -14,22 +14,31 @@ export interface FileBlock {
 	file?: { filename: string; url: string; size: number | null };
 }
 
-/** The texts an editor sees. Each defaults to English. */
-export interface FileBlockLabels {
+/** A document to download. */
+export type FileBlock = MediaBlock<"file">;
+/** A recording to play. */
+export type AudioBlock = MediaBlock<"audio">;
+
+interface BlockLabels {
 	/** The block's name in the slash menu. */
 	readonly block?: string;
 	/** Under the name in the slash menu. */
 	readonly description?: string;
-	/** The field with the library's documents. */
+	/** The field with the library's files. */
 	readonly file?: string;
 	/** The field with the title. */
 	readonly title?: string;
 }
 
+/** The texts an editor sees, of the `file` block and under `audio` of the other. In English unless set. */
+export interface FileBlockLabels extends BlockLabels {
+	readonly audio?: BlockLabels;
+}
+
 export interface FileBlockOptions {
 	/**
 	 * The site's module that exports `blockComponents`, the renderers EmDash merges into every
-	 * `PortableText`: `file` for this block, and any other block type the site renders itself.
+	 * `PortableText`: `file` and `audio` for these blocks, and any other type the site renders itself.
 	 */
 	readonly components: string | URL;
 	readonly labels?: FileBlockLabels;
@@ -37,7 +46,10 @@ export interface FileBlockOptions {
 
 export const PLUGIN = { id: "file-block", version: pkg.version };
 
-/** The `file` block of the rich text editor, for the `plugins` of the `emdash()` integration. */
+/**
+ * The `file` and `audio` blocks of the rich text editor, for the `plugins` of the `emdash()`
+ * integration.
+ */
 export function fileBlock({
 	components,
 	labels = {},

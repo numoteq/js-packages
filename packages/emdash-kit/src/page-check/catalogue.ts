@@ -175,25 +175,26 @@ const BUILT_IN: readonly Candidate[] = [
 	},
 ];
 
-/** The `file` block of this package, whose fields the generic form below cannot explain. */
-const FILE_BLOCK: Pick<Candidate, "example" | "saved"> = {
-	example: ({ id, filename }) => ({
-		_type: "file",
+/** The `file` and `audio` blocks of this package, whose fields the generic form cannot explain. */
+function fileBlock(type: string): Pick<Candidate, "example" | "saved"> {
+	const example = ({ id, filename }: Media): Data => ({
+		_type: type,
 		media: `${filename} (${id})`,
 		title: "Optional title instead of the filename",
-	}),
-	saved: (media) => ({
-		_type: "file",
-		media: `${media.filename} (${media.id})`,
-		title: "Optional title instead of the filename",
-		file: { filename: media.filename, url: url(media), size: 1000 },
-	}),
-};
+	});
+	return {
+		example,
+		saved: (media) => ({
+			...example(media),
+			file: { filename: media.filename, url: url(media), size: 1000 },
+		}),
+	};
+}
 
 function pluginCandidate(plugin: string, block: PluginBlock): Candidate {
 	const use = block.description ? `${block.label}: ${block.description}` : block.label;
 	const known = { type: block.type, use };
-	if (plugin === "file-block" && block.type === "file") return { ...known, ...FILE_BLOCK };
+	if (plugin === "file-block") return { ...known, ...fileBlock(block.type) };
 	// Without fields of its own, the editor asks for an address and stores it as `id`.
 	const fields = block.fields?.flatMap(({ action_id: name, label, type, options }) =>
 		name ? [[name, options?.[0]?.value ?? `<${label ?? name} (${type})>`]] : [],

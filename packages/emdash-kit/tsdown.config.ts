@@ -12,6 +12,7 @@ export default defineConfig({
 		"images/index": "src/images/index.ts",
 		"images/service": "src/images/service.ts",
 		"images/endpoint": "src/images/endpoint.ts",
+		"images/middleware": "src/images/middleware.ts",
 		"newsletter-consents": "src/newsletter-consents.ts",
 		"page-check/index": "src/page-check/index.ts",
 		"page-check/plugin": "src/page-check/plugin.ts",

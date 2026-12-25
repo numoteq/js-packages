@@ -1,14 +1,16 @@
 {
 	"name": "@numoteq/emdash-kit",
 	"version": "0.12.1",
-	"description": "Server pieces for EmDash sites on Cloudflare Workers: signed social images drawn by Takumi with the site's own stylesheet and fonts, favicons derived from the admin's favicon, files to download in rich text, video embeds that load on click, a limit on the image sizes Cloudflare bills, records of cookie choices and newsletter consents, and deletion of old enquiries",
+	"description": "Server pieces for EmDash sites on Cloudflare Workers: signed social images drawn by Takumi with the site's own stylesheet and fonts, favicons derived from the admin's favicon, files to download and recordings to play in rich text, video embeds that load on click, a limit on the image sizes Cloudflare bills, HEIC and TIFF uploads stored as JPEG, records of cookie choices and newsletter consents, and deletion of old enquiries",
 	"keywords": [
 		"astro",
+		"audio",
 		"cloudflare-workers",
 		"consent",
 		"emdash",
 		"favicon",
 		"file-download",
+		"heic",
 		"image-optimization",
 		"og-image",
 		"social-image",
@@ -73,6 +75,10 @@
 		"./images/endpoint": {
 			"types": "./dist/images/endpoint.d.mts",
 			"default": "./dist/images/endpoint.mjs"
+		},
+		"./images/middleware": {
+			"types": "./dist/images/middleware.d.mts",
+			"import": "./dist/images/middleware.mjs"
 		},
 		"./newsletter-consents": {
 			"types": "./dist/newsletter-consents.d.mts",

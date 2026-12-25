@@ -5,14 +5,14 @@ Server pieces for [EmDash](https://emdashcms.com) sites on Astro and Cloudflare 
 - `@numoteq/emdash-kit/social-image`: the image a share of a page shows, drawn by [Takumi](https://takumi.kane.tw) from the site's own card component, stylesheet and fonts, behind a signed URL.
 - `@numoteq/emdash-kit/favicon`: every icon a site needs, drawn from the favicon in the admin (Settings > General).
 - `@numoteq/emdash-kit/entry-retention`: deletes old entries of the collections you name, such as enquiries, for good, once a day.
-- `@numoteq/emdash-kit/file-block`: the `file` block of the rich text editor, a document picked from the Media Library to download.
-- `@numoteq/emdash-kit/images`: a limit on the sizes the site's images exist in, and so on what Cloudflare Images bills.
+- `@numoteq/emdash-kit/file-block`: the `file` and `audio` blocks of the rich text editor, a document to download and a recording to play, picked from the Media Library.
+- `@numoteq/emdash-kit/images`: a limit on the sizes the site's images exist in, and so on what Cloudflare Images bills, and uploads of HEIC and TIFF photos, stored as JPEG.
 - `@numoteq/emdash-kit/newsletter-consents`: the proof of every consent to a newsletter, in the site's own database.
 - `@numoteq/emdash-kit/page-check`: two MCP tools for agents that edit the site: what its rich text can hold, and what a draft really shows on its page.
 - `@numoteq/emdash-kit/video`: YouTube and Vimeo embeds that load nothing from those services before the visitor plays the video.
 - `@numoteq/emdash-kit/visitor-choices`: a record of every cookie choice made in the site's c15t banner, with the text the visitor saw, in the site's own database.
 
-The design stays with the site: the card is the site's own JSX with its own classes and the data it reads itself, and files and videos are rendered by the site's own components.
+The design stays with the site: the card is the site's own JSX with its own classes and the data it reads itself, and files, recordings and videos are rendered by the site's own components.
 
 ## Install
 
@@ -126,9 +126,9 @@ The links and manifest icons carry `?v=` with the favicon's media ID and how the
 
 The manifest is the site's own route; it takes its icons from `favicon.manifestIcons()`.
 
-## File block
+## File and audio blocks
 
-EmDash renders a `file` block but its editor has no command that inserts one, and the Block Kit `media_picker` takes images only. This plugin adds `/file` with a select of the library's documents (every `application/*` file, newest first).
+EmDash renders a `file` block but its editor has no command that inserts one, it has no block for a recording, and the Block Kit `media_picker` takes images only. This plugin adds `/file` with a select of the library's documents (every `application/*` file, newest first) and `/audio` with one of its recordings (`audio/*`).
 
 ```ts
 // astro.config.mjs
@@ -138,17 +138,17 @@ emdash({
 	plugins: [
 		fileBlock({
 			components: new URL("./src/components/blocks/prose-components.ts", import.meta.url),
-			labels: { block: "Soubor ke stažení" },
+			labels: { block: "Soubor ke stažení", audio: { block: "Nahrávka" } },
 		}),
 	],
 });
 ```
 
-`components` is the site's module that exports `blockComponents`, which EmDash merges into every `PortableText` of the site. The renderer gets a `FileBlock`; one with no `file` has nothing to show yet:
+`components` is the site's module that exports `blockComponents`, which EmDash merges into every `PortableText` of the site. The renderers get a `FileBlock` and an `AudioBlock`, which differ only in `_type`; one with no `file` has nothing to show yet:
 
 ```ts
 // src/components/blocks/prose-components.ts
-export const blockComponents = { file: ProseFile, iframe: ProseIframe };
+export const blockComponents = { file: ProseFile, audio: ProseAudio, iframe: ProseIframe };
 ```
 
 ```astro
@@ -160,8 +160,22 @@ const { title, file } = Astro.props.node as FileBlock;
 {file && <a href={file.url} download={file.filename}>{title || file.filename}</a>}
 ```
 
-- **No query on the page.** Every save writes the picked file's name, address and size into the block, in rich text fields and in the rich text of page blocks. It cannot go stale: EmDash replaces only images, a new version of a document is a new file.
-- **Uploads.** EmDash decides what may be uploaded; EmDash 1.7 takes PDF but not Word, Excel or ZIP.
+```astro
+---
+import type { AudioBlock } from "@numoteq/emdash-kit/file-block";
+
+const { title, file } = Astro.props.node as AudioBlock;
+---
+{file && (
+	<figure>
+		<figcaption>{title || file.filename}</figcaption>
+		<audio controls preload="none" src={file.url} />
+	</figure>
+)}
+```
+
+- **No query on the page.** Every save writes the picked file's name, address and size into the block, in rich text fields and in the rich text of page blocks. It cannot go stale: EmDash replaces only images, a new version of a document or a recording is a new file.
+- **Uploads.** EmDash decides what may be uploaded; EmDash 1.8 takes every `audio/*` file and PDF, but not Word, Excel or ZIP.
 - **Usage.** EmDash's media usage tracking does not see plugin blocks, so the library does not list the entry as a use of the file.
 
 ## Images
@@ -185,6 +199,17 @@ Two things to check on a site before turning it on:
 
 - **Crops belong to CSS.** The endpoint always serves the whole image, so a `width` and `height` in another ratio than the original no longer crop it. Astro's layout styles (`object-fit: cover`) crop such an image; one without them needs `object-fit` of its own, or it looks stretched.
 - **An image needs a width from the page.** With both `width: auto` and `height: auto` the browser derives the size from the file, and an original narrower than the printed width comes out smaller than intended. Set the width or the height in CSS, or a `max-width` on a wrapper.
+
+### HEIC and TIFF photos
+
+EmDash takes neither HEIC, in which iPhones save photos, nor TIFF, and most browsers show neither. `images()` turns them into JPEG on the way in, through the site's `IMAGES` binding, which the Cloudflare adapter adds:
+
+- **What is stored** is the JPEG alone: `IMG_1.heic` becomes `IMG_1.jpg`, in full resolution, quality 90, turned the right way up. Of the photo's EXIF Cloudflare keeps only the copyright, so the place it was taken is gone.
+- **Who can convert.** Only somebody EmDash has signed in and who may upload (contributor and up), so nobody else can make Cloudflare bill a transformation. Each photo costs one.
+- **What counts as a photo.** The file's own bytes decide, since Windows sends HEIC without a type. A TIFF also has to be called one, because camera raws (DNG, NEF, CR2) start the same. Everything else, AVIF and videos included, goes to EmDash as it came.
+- **Limits.** The binding takes 20 MB, 100 megapixels and 12,000 px a side, and only the first page of a TIFF. EmDash refuses a photo over them, or one Cloudflare cannot read, with "File type not allowed"; a conversion that failed is in the Worker's log. Only a field whose own `allowedMimeTypes` name `image/` or the format itself takes such a photo as it is.
+- **Other ways in.** Uploads through EmDash's client and CLI are converted too. The MCP tool `media_upload` is not: it refuses HEIC and TIFF, as without this package. A HEIC named `.jpg` is converted only when it comes as a form; the admin sends such a file straight to the storage, unconverted.
+- **Development.** The local stand-in for Cloudflare Images reads TIFF but not HEIC.
 
 ## Entry retention
 

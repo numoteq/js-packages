@@ -169,17 +169,19 @@ describe("endpoint", () => {
 /** What `images()` changes in a site with this image configuration. */
 function setup(image: unknown) {
 	let update: { image?: unknown } = {};
+	const middleware: unknown[] = [];
 	images().hooks["astro:config:setup"]?.({
 		config: { image },
+		addMiddleware: (entry: unknown) => middleware.push(entry),
 		updateConfig: (value: typeof update) => (update = value),
 	} as never);
-	return update;
+	return { ...update, middleware };
 }
 
 describe("integration", () => {
 	const split = { build: { entrypoint: "build" }, runtime: { entrypoint: "runtime" } };
 
-	it("replaces the runtime service and EmDash's endpoint", () => {
+	it("replaces the runtime service and EmDash's endpoint, and adds the conversion", () => {
 		const update = setup({
 			endpoint: { route: "/_image", entrypoint: "@emdash-cms/cloudflare/image-endpoint" },
 			service: split,
@@ -188,6 +190,9 @@ describe("integration", () => {
 			service: { runtime: { entrypoint: "@numoteq/emdash-kit/images/service" } },
 			endpoint: { entrypoint: "@numoteq/emdash-kit/images/endpoint" },
 		});
+		expect(update.middleware).toEqual([
+			{ entrypoint: "@numoteq/emdash-kit/images/middleware", order: "pre" },
+		]);
 	});
 
 	it("refuses to run where EmDash's endpoint is not installed yet", () => {

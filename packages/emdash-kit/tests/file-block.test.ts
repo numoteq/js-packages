@@ -30,12 +30,15 @@ vi.mock("emdash", async (original) => ({
 	},
 }));
 
+const recording = { ...word, id: "01MADBPVF2B7K1Q7T4C5Y9RZ3E", filename: "interview.mp3" };
 const context = {
 	media: {
-		list: async ({ cursor }: { cursor?: string }) =>
-			cursor
-				? { items: [{ ...word, id: "01MADBPVE47P7XMGHM3NTAPKJM", filename: "b.pdf" }] }
-				: { items: [word], cursor: "next" },
+		list: async ({ mimeType, cursor }: { mimeType: string; cursor?: string }) =>
+			mimeType === "audio/"
+				? { items: [recording] }
+				: cursor
+					? { items: [{ ...word, id: "01MADBPVE47P7XMGHM3NTAPKJM", filename: "b.pdf" }] }
+					: { items: [word], cursor: "next" },
 	},
 } as never;
 
@@ -55,21 +58,34 @@ describe("file block", () => {
 		});
 	});
 
-	it("writes the file into blocks of a rich text field and of a page block's rich text", async () => {
-		const text = { _type: "block", _key: "t", children: [] };
-		const section = { _type: "rich_text", _key: "r", _version: 1 };
-		expect(
-			await save({
-				title: "Prices",
-				content: [text, picked],
-				layout: [{ ...section, content: [picked] }],
-			}),
-		).toEqual({
-			title: "Prices",
-			content: [text, { ...picked, file }],
-			layout: [{ ...section, content: [{ ...picked, file }] }],
+	it("offers the library's recordings in the audio block", async () => {
+		const [, audio] = createPlugin().admin.portableTextBlocks!;
+		expect(audio).toMatchObject({ type: "audio", label: "Audio" });
+		const { optionsRoute } = audio!.fields![0] as { optionsRoute: string };
+		expect(await createPlugin().routes![optionsRoute]!.handler(context)).toEqual({
+			items: [{ id: "interview.mp3 (01MADBPVF2B7K1Q7T4C5Y9RZ3E)", name: "interview.mp3" }],
 		});
 	});
+
+	it.each(["file", "audio"])(
+		"writes the file into %s blocks of a rich text field and of a page block's rich text",
+		async (type) => {
+			const block = { ...picked, _type: type };
+			const text = { _type: "block", _key: "t", children: [] };
+			const section = { _type: "rich_text", _key: "r", _version: 1 };
+			expect(
+				await save({
+					title: "Prices",
+					content: [text, block],
+					layout: [{ ...section, content: [block] }],
+				}),
+			).toEqual({
+				title: "Prices",
+				content: [text, { ...block, file }],
+				layout: [{ ...section, content: [{ ...block, file }] }],
+			});
+		},
+	);
 
 	it("replaces the previous file by another pick", async () => {
 		const previous = { filename: "old.pdf", url: "/old.pdf", size: 1 };
@@ -86,9 +102,14 @@ describe("file block", () => {
 
 	it("passes the site's labels and components to EmDash", () => {
 		const components = new URL("file:///site/src/block-components.ts");
-		const descriptor = fileBlock({ components, labels: { block: "Soubor ke stažení" } });
+		const descriptor = fileBlock({
+			components,
+			labels: { block: "Soubor ke stažení", audio: { block: "Nahrávka" } },
+		});
 		expect(descriptor.componentsEntry).toBe("file:///site/src/block-components.ts");
-		const [block] = createPlugin(descriptor.options).admin.portableTextBlocks!;
-		expect(block).toMatchObject({ type: "file", label: "Soubor ke stažení" });
+		expect(createPlugin(descriptor.options).admin.portableTextBlocks).toMatchObject([
+			{ type: "file", label: "Soubor ke stažení" },
+			{ type: "audio", label: "Nahrávka" },
+		]);
 	});
 });

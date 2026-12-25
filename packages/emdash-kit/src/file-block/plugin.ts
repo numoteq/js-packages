@@ -1,12 +1,32 @@
 import { definePlugin, MediaRepository } from "emdash";
-import type { MediaAccess } from "emdash";
+import type { MediaAccess, PluginRoute, PortableTextBlockConfig } from "emdash";
 import { getDb } from "emdash/runtime";
 
-import { PLUGIN, type FileBlock, type FileBlockLabels } from "./index.js";
+import { PLUGIN, type AudioBlock, type FileBlock, type FileBlockLabels } from "./index.js";
 
-/** Documents and archives; images, video and audio have media types of their own. */
-const DOCUMENTS = "application/";
+/**
+ * The blocks: the media types each one offers, the route that lists them, and the English texts.
+ * Every document and archive is `application/`; images and videos have blocks of EmDash's own.
+ */
+const BLOCKS = {
+	file: {
+		mimeType: "application/",
+		route: "documents",
+		label: "File",
+		description: "A document from the Media Library to download",
+		select: "File (upload it to Media first)",
+	},
+	audio: {
+		mimeType: "audio/",
+		route: "recordings",
+		label: "Audio",
+		description: "A recording from the Media Library to play",
+		select: "Recording (upload it to Media first)",
+	},
+} as const;
 
+type BlockType = (FileBlock | AudioBlock)["_type"];
+type PickedFile = (FileBlock | AudioBlock)["file"];
 type Fields = Record<string, unknown>;
 type LibraryFile = Awaited<ReturnType<MediaAccess["list"]>>["items"][number];
 
@@ -18,20 +38,21 @@ const mediaId = (option: unknown) =>
 	typeof option === "string" ? /\(([0-9A-Z]{26})\)$/.exec(option)?.[1] : undefined;
 
 /**
- * Writes the picked file into every `file` block of an entry, in rich text fields and in the rich
+ * Writes the picked file into every such block of an entry, in rich text fields and in the rich
  * text of page blocks, so a page renders it without a query. Returns nothing when there is nothing
  * to write. A file deleted from the library leaves the block as it is.
  */
-async function fillFileBlocks(
+async function fillBlocks(
 	content: Fields,
-	find: (id: string) => Promise<FileBlock["file"]>,
+	find: (id: string) => Promise<PickedFile>,
 ): Promise<Fields | undefined> {
 	let filled = false;
 	const visit = async (value: unknown): Promise<unknown> => {
 		if (Array.isArray(value)) return Promise.all(value.map(visit));
 		if (!value || typeof value !== "object") return value;
 		const { _type: type, media } = value as Fields;
-		if (type !== "file" || media === undefined) return visitFields(value as Fields);
+		if (!Object.hasOwn(BLOCKS, String(type)) || media === undefined)
+			return visitFields(value as Fields);
 		const id = mediaId(media);
 		const file = id ? await find(id) : undefined;
 		if (!file) return value;
@@ -52,16 +73,59 @@ async function fillFileBlocks(
  * A file of the library with its public address. The `url` EmDash gives plugins (`ctx.media`) is
  * the admin's: a visitor who is not signed in gets 401 there.
  */
-async function publicFile(id: string): Promise<FileBlock["file"]> {
+async function publicFile(id: string): Promise<PickedFile> {
 	const item = await new MediaRepository(await getDb()).findById(id);
 	if (item?.status !== "ready") return undefined;
 	const { filename, size, storageKey } = item;
 	return { filename, url: `/_emdash/api/media/file/${storageKey}`, size };
 }
 
-async function allDocuments(media: MediaAccess, cursor?: string): Promise<LibraryFile[]> {
-	const page = await media.list({ mimeType: DOCUMENTS, limit: 100, cursor });
-	return page.cursor ? [...page.items, ...(await allDocuments(media, page.cursor))] : page.items;
+async function allFiles(
+	media: MediaAccess,
+	mimeType: string,
+	cursor?: string,
+): Promise<LibraryFile[]> {
+	const page = await media.list({ mimeType, limit: 100, cursor });
+	return page.cursor
+		? [...page.items, ...(await allFiles(media, mimeType, page.cursor))]
+		: page.items;
+}
+
+/** The select of a block, filled when an editor opens it. */
+const filesRoute = (type: BlockType): PluginRoute => ({
+	permission: "media:read",
+	handler: async ({ media }) => {
+		const files = await allFiles(media!, BLOCKS[type].mimeType);
+		return { items: files.map((file) => ({ id: mediaOption(file), name: file.filename })) };
+	},
+});
+
+function editorBlock(
+	type: BlockType,
+	labels: FileBlockLabels["audio"] = {},
+): PortableTextBlockConfig {
+	const { route, label, description, select } = BLOCKS[type];
+	return {
+		type,
+		label: labels.block ?? label,
+		description: labels.description ?? description,
+		category: "Media",
+		icon: "link",
+		fields: [
+			{
+				type: "select",
+				action_id: "media",
+				label: labels.file ?? select,
+				options: [],
+				optionsRoute: route,
+			},
+			{
+				type: "text_input",
+				action_id: "title",
+				label: labels.title ?? "Title on the page (optional, otherwise the filename)",
+			},
+		],
+	};
 }
 
 /** Called by EmDash with the options of the `fileBlock()` descriptor. */
@@ -70,43 +134,14 @@ export function createPlugin(labels: FileBlockLabels = {}) {
 		...PLUGIN,
 		capabilities: ["content:write", "media:read"],
 		routes: {
-			documents: {
-				permission: "media:read",
-				handler: async ({ media }) => {
-					const documents = await allDocuments(media!);
-					return {
-						items: documents.map((file) => ({ id: mediaOption(file), name: file.filename })),
-					};
-				},
-			},
+			[BLOCKS.file.route]: filesRoute("file"),
+			[BLOCKS.audio.route]: filesRoute("audio"),
 		},
 		hooks: {
-			"content:beforeSave": async ({ content }) => fillFileBlocks(content, publicFile),
+			"content:beforeSave": async ({ content }) => fillBlocks(content, publicFile),
 		},
 		admin: {
-			portableTextBlocks: [
-				{
-					type: "file",
-					label: labels.block ?? "File",
-					description: labels.description ?? "A document from the Media Library to download",
-					category: "Media",
-					icon: "link",
-					fields: [
-						{
-							type: "select",
-							action_id: "media",
-							label: labels.file ?? "File (upload it to Media first)",
-							options: [],
-							optionsRoute: "documents",
-						},
-						{
-							type: "text_input",
-							action_id: "title",
-							label: labels.title ?? "Title on the page (optional, otherwise the filename)",
-						},
-					],
-				},
-			],
+			portableTextBlocks: [editorBlock("file", labels), editorBlock("audio", labels.audio)],
 		},
 	});
 }

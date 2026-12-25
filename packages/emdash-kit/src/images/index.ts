@@ -7,13 +7,14 @@ const VIRTUAL_ID = "virtual:@numoteq/emdash-kit/emdash-image-endpoint";
 
 /**
  * Limits the sizes the site's images exist in, on its pages and at the image endpoint, so that
- * nobody can make Cloudflare bill others. Goes after `emdash()`, whose endpoint it wraps.
+ * nobody can make Cloudflare bill others, and converts uploaded HEIC and TIFF photos to JPEG. Goes
+ * after `emdash()`, whose endpoint it wraps and whose authentication the conversion relies on.
  */
 export function images(): AstroIntegration {
 	return {
 		name: "@numoteq/emdash-kit/images",
 		hooks: {
-			"astro:config:setup": ({ config, updateConfig }) => {
+			"astro:config:setup": ({ config, addMiddleware, updateConfig }) => {
 				const { endpoint, service } = config.image;
 				if (endpoint.entrypoint !== EMDASH_ENDPOINT || !("runtime" in service)) {
 					throw new Error(
@@ -31,6 +32,7 @@ export function images(): AstroIntegration {
 						],
 					},
 				});
+				addMiddleware({ entrypoint: "@numoteq/emdash-kit/images/middleware", order: "pre" });
 			},
 		},
 	};
