@@ -1,5 +1,11 @@
 # @numoteq/emdash-plugin-ahasend
 
+## 1.0.2
+
+### Patch Changes
+
+- 094fc69: The error for a missing Worker secret names the `cf` command that sets it.
+
 ## 1.0.1
 
 ### Patch Changes
