@@ -50,12 +50,19 @@ export default defineConfig({
 
 The integration adds middleware that runs before every other middleware and sets `locals.analytics` (see [Server events](#server-events)). It reads the Worker env at runtime:
 
-```jsonc
-// wrangler.jsonc
-{
-	"vars": { "GTM_ID": "GTM-XXXXXXX" },
-	"vpc_services": [{ "binding": "SGTM_UPSTREAM", "service_id": "<id>", "remote": true }],
-}
+```ts
+// cloudflare.config.ts
+import { bindings, defineConfig } from "cf/config";
+
+export default defineConfig({
+	worker: {
+		// name, entrypoint, compatibilityDate, …
+		env: {
+			GTM_ID: bindings.text("GTM-XXXXXXX"),
+			SGTM_UPSTREAM: bindings.vpcService({ id: "<id>" }),
+		},
+	},
+});
 ```
 
 - `GTM_ID` is the id of the **web** container whose `gtm.js` is loaded, not of the server container. sGTM knows its own container from its deployment.

@@ -40,7 +40,9 @@ export const defaultDeps: SendDeps = {
 function readEnv(env: Record<string, unknown>, name: string): string {
 	const value = env[name];
 	if (typeof value !== "string" || !value) {
-		throw new Error(`[ahasend] Worker secret "${name}" is not set (wrangler secret put ${name}).`);
+		throw new Error(
+			`[ahasend] Worker secret "${name}" is not set (cf workers secrets update ${name}).`,
+		);
 	}
 	return value;
 }

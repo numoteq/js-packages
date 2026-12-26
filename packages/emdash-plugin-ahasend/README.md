@@ -37,8 +37,8 @@ emdash({
 ```
 
 ```sh
-wrangler secret put AHASEND_API_KEY
-wrangler secret put AHASEND_ACCOUNT_ID
+cf workers secrets update AHASEND_API_KEY
+cf workers secrets update AHASEND_ACCOUNT_ID
 ```
 
 - `from.name` is optional and defaults to the site title (Settings > General).
@@ -68,7 +68,7 @@ Pass the same config object to `ahaSend()` and `sendEmail()`, for example from a
 
 ### E2E and local runs without a key
 
-With the Worker variable `AHASEND_DRY_RUN` set to exactly `true`, nothing is sent: each message is logged as a warning (from, to, reply-to, subject) and reported as sent. Set it only in the E2E Wrangler config, never in production. Without it, a missing `AHASEND_API_KEY` or `AHASEND_ACCOUNT_ID` fails the send.
+With the Worker variable `AHASEND_DRY_RUN` set to exactly `true`, nothing is sent: each message is logged as a warning (from, to, reply-to, subject) and reported as sent. Set it only in the configuration of local and E2E runs, never in production. Without it, a missing `AHASEND_API_KEY` or `AHASEND_ACCOUNT_ID` fails the send.
 
 ## Development
 

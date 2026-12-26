@@ -20,7 +20,7 @@ The design stays with the site: the card is the site's own JSX with its own clas
 pnpm add -E @numoteq/emdash-kit
 ```
 
-Peers: `astro`, `emdash`, `effect` (4.1), `takumi-js` and `react`. The site's Worker needs the `ASSETS` binding (the Cloudflare adapter adds it), `EMDASH_ENCRYPTION_KEY`, which EmDash requires anyway, and for the social image the version metadata binding `CF_VERSION_METADATA` (`bindings.versionMetadata()` in `cloudflare.config.ts`, `version_metadata` in a Wrangler file) in every mode, local ones included.
+Peers: `astro`, `emdash`, `effect` (4.1), `takumi-js` and `react`. The site's Worker needs the `ASSETS` binding (the Cloudflare adapter adds it), `EMDASH_ENCRYPTION_KEY`, which EmDash requires anyway, and for the social image the version metadata binding `CF_VERSION_METADATA` (`bindings.versionMetadata()` in `cloudflare.config.ts`) in every mode, local ones included.
 
 ## Configure
 
