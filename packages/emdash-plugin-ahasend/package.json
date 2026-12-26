@@ -1,6 +1,6 @@
 {
 	"name": "@numoteq/emdash-plugin-ahasend",
-	"version": "1.0.1",
+	"version": "1.0.2",
 	"description": "AhaSend transport provider for EmDash",
 	"keywords": [
 		"ahasend",
